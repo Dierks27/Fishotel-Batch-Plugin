@@ -170,8 +170,16 @@ section('watch(): typed 12 08 26 — the calendar field reads 2026 before anythi
     same('Enter in the field: corrected first', '2026-12-09', field.value);
     field.value = '0026-12-10';
     doc.activeElement = field;
+    var left = [];
+    field.blur = function () { left.push(field.value); doc.activeElement = null; doc.fire('focusout', { target: field }); };
     doc.fire('mousedown', { target: {} });
     same('a click on a button while the field has focus: corrected first', '2026-12-10', field.value);
+    same('… the field is left before its value is set, so the page does not jump back to it and lose the click on Update', '0026-12-10', left.join(','));
+    doc.activeElement = field;
+    left = [];
+    doc.fire('mousedown', { target: {} });
+    same('a click elsewhere with nothing to correct leaves focus alone', 0, left.length);
+    delete field.blur;
     field.value = '0026-12-11';
     doc.fire('mousedown', { target: field });
     same('a click in the field itself changes nothing while the year is being typed', '0026-12-11', field.value);

@@ -2195,7 +2195,11 @@ trait FisHotel_HotelProgram {
             wp_die( 'Security check failed.' );
         }
         $batch    = sanitize_text_field( $_POST['batch_name'] ?? '' );
-        $new_grad = sanitize_text_field( $_POST['graduation_date'] ?? '' );
+        // A year typed as "26" (the calendar posts 0026) is 2026; a year the shop cannot mean is never stored.
+        $new_grad = FisHotel_US_Dates::field( sanitize_text_field( wp_unslash( $_POST['graduation_date'] ?? '' ) ) );
+        if ( '' !== $new_grad && ! FisHotel_US_Dates::in_years( $new_grad ) ) {
+            wp_die( esc_html( FisHotel_US_Dates::is_ymd( $new_grad ) ? FisHotel_US_Dates::year_refusal( FisHotel_US_Dates::show( $new_grad ) ) : 'That is not a date.' ) );
+        }
         $schedule = $this->hotel_get_schedule( $batch );
         if ( empty( $schedule ) ) { wp_die( 'No schedule found.' ); }
 
