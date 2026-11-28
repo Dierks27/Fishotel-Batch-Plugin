@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.38 - Dates read month-day-year (11-27-26) in wp-admin and order notes: the Blocked Dates row just added, delivery-date order notes, the Deposits table, Supplier Stock "Last fetched"; every date is picked from a calendar; stored dates are unchanged
+ * Description:       v10.38 - Dates read month-day-year (11-27-26) in wp-admin and order notes: the Blocked Dates row just added, delivery-date order notes, the Deposits table, Supplier Stock "Last fetched"; every date is picked from a calendar; a year typed as "26" is 2026; every pending Blocked Date is saved; stored dates are unchanged
  * Version:           10.38
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
