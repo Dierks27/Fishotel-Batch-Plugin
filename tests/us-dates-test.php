@@ -126,9 +126,53 @@ same( 'year-first month 13', null, FisHotel_US_Dates::parse( '2026-13-01' ) );
 same( 'the year 0000', null, FisHotel_US_Dates::parse( '01-01-0000' ) );
 
 section( 'parse(): text that is not a date is refused' );
-foreach ( [ 'soon', '11-27', '11-27-126', '11-27-26 14:00', '11.27.26', 'Nov 27', '2026-11-27T00:00', '1-2-3', '112726', '11--27-26' ] as $junk ) {
+foreach ( [ 'soon', '11-27', '11-27-126', '11-27-26 14:00', 'Nov 27', '2026-11-27T00:00', '1-2-3', '112726', '11--27-26' ] as $junk ) {
     same( "'{$junk}'", null, FisHotel_US_Dates::parse( $junk ) );
 }
+
+section( 'parse(): dots and mixed separators read like the other FisHotel readers (Misc, the theme)' );
+same( '11.27.26', '2026-11-27', FisHotel_US_Dates::parse( '11.27.26' ) );
+same( '11/27-26', '2026-11-27', FisHotel_US_Dates::parse( '11/27-26' ) );
+same( '7.2.2026', '2026-07-02', FisHotel_US_Dates::parse( '7.2.2026' ) );
+
+section( 'parse(): a year nobody means is refused, never read as another year' );
+foreach ( [ '11-27-0026', '7/2/0026', '0026-11-27', '02-07-1126', '12-31-1899', '01-01-2101', '9999-12-31' ] as $far ) {
+    same( "'{$far}' is refused", null, FisHotel_US_Dates::parse( $far ) );
+    same( "… by name", $far . ': that year cannot be right — type the year like 26 or 2026.', FisHotel_US_Dates::refusal( $far ) );
+}
+same( 'the first year read', '1900-01-01', FisHotel_US_Dates::parse( '01-01-1900' ) );
+same( 'the last year read', '2100-12-31', FisHotel_US_Dates::parse( '12-31-2100' ) );
+same( 'an impossible day in such a year is still "not a real date"', '"02-30-0026" is not a real date — type it as month-day-year, like 11-27-26.', FisHotel_US_Dates::refusal( '02-30-0026' ) );
+
+section( 'field(): what a calendar field posted — a year typed as "26" (0026) is 2026' );
+foreach ( [
+    '0026-11-27'       => '2026-11-27',
+    '0000-01-01'       => '2000-01-01',
+    '0099-12-31'       => '2099-12-31',
+    '0026-11-27T10:30' => '2026-11-27T10:30',
+    '2026-11-27'       => '2026-11-27',
+    '0126-11-27'       => '0126-11-27',
+    '1126-02-07'       => '1126-02-07',
+    '11-27-26'         => '11-27-26',
+    ' 0026-12-08 '     => '2026-12-08',
+    ''                 => '',
+] as $posted => $means ) {
+    same( "field( '{$posted}' )", $means, FisHotel_US_Dates::field( $posted ) );
+}
+same( 'not text: nothing', '', FisHotel_US_Dates::field( [ '0026-11-27' ] ) );
+
+section( 'in_years(): one of the shop\'s days' );
+check( 'the first and last day count', FisHotel_US_Dates::in_years( '2000-01-01' ) && FisHotel_US_Dates::in_years( '2099-12-31' ) );
+check( '0026, 1126, 1999, 2100 and what is no stored date do not', ! FisHotel_US_Dates::in_years( '0026-12-08' ) && ! FisHotel_US_Dates::in_years( '1126-02-07' ) && ! FisHotel_US_Dates::in_years( '1999-12-31' ) && ! FisHotel_US_Dates::in_years( '2100-01-01' ) && ! FisHotel_US_Dates::in_years( '12-08-26' ) && ! FisHotel_US_Dates::in_years( '' ) );
+
+section( 'Blocked Dates: every date marked "(pending save)" is saved' );
+same( 'two pending rows: both', [ '2026-12-24', '2026-12-25' ], FisHotel_US_Dates::blocked_dates_posted( [ '2026-12-24', '2026-12-25' ] ) );
+same( 'the single value an older page sent', [ '2026-12-25' ], FisHotel_US_Dates::blocked_dates_posted( '2026-12-25' ) );
+same( 'a year typed as "26" is 2026', [ '2026-12-31' ], FisHotel_US_Dates::blocked_dates_posted( [ '0026-12-31' ] ) );
+same( 'the same day twice is one day', [ '2026-12-31' ], FisHotel_US_Dates::blocked_dates_posted( [ '2026-12-31', '0026-12-31' ] ) );
+same( 'a year the shop cannot mean, an impossible day, text and nothing are left out', [ '2026-12-24' ], FisHotel_US_Dates::blocked_dates_posted( [ '1126-12-31', '2026-02-30', 'soon', '', '2026-12-24', [ 'x' ] ] ) );
+same( 'nothing posted: nothing', [], FisHotel_US_Dates::blocked_dates_posted( [] ) );
+same( 'an empty value (no row added): nothing', [], FisHotel_US_Dates::blocked_dates_posted( '' ) );
 
 section( 'refusal(): one plain sentence' );
 same( 'an accepted date has no refusal', '', FisHotel_US_Dates::refusal( '11-27-26' ) );
@@ -207,7 +251,14 @@ check( 'Ship Day: the plain sentence is there', false !== strpos( $ship, "'Pick 
 
 $admin = (string) file_get_contents( $inc . 'class-admin.php' );
 check( 'Blocked Dates: the row just added reads through the JS helper', false !== strpos( $admin, "fhUsDate(d) + ' (pending save)'" ) );
-check( 'Blocked Dates: the value that is saved is still the calendar\'s own', false !== strpos( $admin, 'addVal.value = d;' ) && false !== strpos( $admin, "label.setAttribute('data-date', d);" ) );
+check( 'Blocked Dates: the value that is saved is still the calendar\'s own', false !== strpos( $admin, 'keep.value = d;' ) && false !== strpos( $admin, "label.setAttribute('data-date', d);" ) );
+check( 'Blocked Dates: each pending row carries its own date to the save', false !== strpos( $admin, "keep.name = 'shipping_blacklist_add[]';" ) && false !== strpos( $admin, 'row.appendChild(keep);' ) );
+check( 'Blocked Dates: no single hidden field that the next date added would overwrite', false === strpos( $admin, 'fh-bl-add-val' ) && false === strpos( $admin, 'addVal' ) );
+check( 'Blocked Dates: the save reads every one of them', false !== strpos( $admin, "FisHotel_US_Dates::blocked_dates_posted( wp_unslash( \$_POST['shipping_blacklist_add'] ?? [] ) )" ) );
+check( 'Blocked Dates: a year typed as "26" is read as 2026 before the row is added, any other odd year refused by name', false !== strpos( $admin, 'h ? h.field(dp.value) : dp.value' ) && false !== strpos( $admin, 'blSay(h.yearRefusal(h.show(d)))' ) );
+check( 'a batch\'s Closed and Arrival dates: a typed "26" is 2026, no year the shop cannot mean is stored', 2 === substr_count( $admin, 'if ( $date && FisHotel_US_Dates::in_years( $date ) ) {' ) && false !== strpos( $admin, "FisHotel_US_Dates::field( sanitize_text_field( \$_POST['arrival_date_' . \$key] ) )" ) && false !== strpos( $admin, "FisHotel_US_Dates::field( sanitize_text_field( \$_POST['closed_date_' . \$key] ) )" ) );
+check( 'the Last Call deadline is read the same way', false !== strpos( $admin, "strtotime( FisHotel_US_Dates::field( sanitize_text_field( wp_unslash( \$_POST['lc_deadline'] ) ) ) )" ) );
+check( 'every wp-admin page carries the script that fixes a typed "26" in front of the person', false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/fishotel-batch-manager.php' ), "add_action( 'admin_enqueue_scripts', [\$this, 'fishotel_enqueue_us_dates_everywhere'] );" ) );
 check( 'Fish requests: the Date column goes through the helper', false !== strpos( $admin, 'FisHotel_US_Dates::show_datetime( $req->post_date )' ) );
 check( 'Fish requests: no raw post_date printed', false === strpos( $admin, 'esc_html( $req->post_date )' ) );
 check( 'batch export file name keeps the year-first date', false !== strpos( $admin, "gmdate( 'Y-m-d' ) . '.xlsx'" ) );
@@ -328,6 +379,19 @@ check( 'the line under it is the date in words', false !== strpos( $html, 'Sunda
 // Empty still means what it meant: the date is removed.
 $save( $order, '' );
 check( 'an emptied field still removes the date', ! array_key_exists( '_fishotel_shipping_date', $order->meta ) );
+
+// A year typed with two digits: the browser's calendar posts 0026 — it is 2026, never the year 26.
+$typed = new FH_US_Order();
+$save( $typed, '0026-12-08' );
+same( 'typed 12 08 26 (posted as 0026-12-08): stored as 2026-12-08', '2026-12-08', $typed->meta['_fishotel_shipping_date'] ?? null );
+same( 'and no note: 12-08-26 breaks no rule', [], $typed->notes );
+// A year the shop cannot mean is never stored: the date stays, and the order says why in one plain sentence.
+$save( $typed, '1126-12-08' );
+same( 'the year 1126 is not stored — the date stays as it was', '2026-12-08', $typed->meta['_fishotel_shipping_date'] ?? null );
+same( 'the order says why', [ 'FISHOTEL NOTICE (admin): the delivery date was not changed — 12-08-1126: that year cannot be right — type the year like 26 or 2026.' ], $typed->notes );
+$fresh = new FH_US_Order();
+$save( $fresh, '9999-12-31' );
+check( 'nor on an order that had no date', ! array_key_exists( '_fishotel_shipping_date', $fresh->meta ) && 1 === count( $fresh->notes ) );
 
 // Something that is not a calendar value is still not saved (unchanged), and nothing is guessed.
 $order->meta['_fishotel_shipping_date'] = '2026-12-01';

@@ -908,7 +908,8 @@ trait FisHotel_WooCommerce {
         if ( ! wp_verify_nonce( $_POST['fishotel_shipping_date_nonce'], 'fishotel_save_shipping_date' ) ) return;
         if ( ! current_user_can( 'edit_shop_orders' ) ) return;
 
-        $date = sanitize_text_field( $_POST['fishotel_shipping_date_admin'] ?? '' );
+        // A year typed as "26" reaches here as 0026 only if the page's own fix-up did not run: it is 2026.
+        $date = FisHotel_US_Dates::field( sanitize_text_field( $_POST['fishotel_shipping_date_admin'] ?? '' ) );
         if ( '' !== $date && ! FisHotel_Delivery_Rules::is_ymd( $date ) ) {
             return; // not a real Y-m-d (the date input always posts one) — keep what is stored
         }
@@ -918,6 +919,16 @@ trait FisHotel_WooCommerce {
         }
         if ( ! $order ) return;
         $previous = (string) $order->get_meta( '_fishotel_shipping_date' );
+        if ( '' !== $date && ! FisHotel_US_Dates::in_years( $date ) ) {
+            // The year 1126 or 3026: never stored. The date stays as it was, and the order says why.
+            if ( $date !== $previous ) {
+                $order->add_order_note(
+                    'FISHOTEL NOTICE (admin): the delivery date was not changed — '
+                    . FisHotel_US_Dates::year_refusal( FisHotel_US_Dates::show( $date ) )
+                );
+            }
+            return;
+        }
 
         if ( $date ) {
             if ( $date !== $previous ) {

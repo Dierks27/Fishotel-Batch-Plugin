@@ -338,6 +338,7 @@ function get_the_terms( $pid, $tax ) {
 require_once dirname( __DIR__ ) . '/includes/class-ship-day.php';
 require_once dirname( __DIR__ ) . '/includes/class-ship-day-paperwork.php';
 require_once dirname( __DIR__ ) . '/includes/class-ship-day-today-line.php';
+require_once dirname( __DIR__ ) . '/includes/class-us-dates.php'; // the AJAX handlers read a posted date through it
 require_once dirname( __DIR__ ) . '/includes/class-ajax.php';
 require_once dirname( __DIR__ ) . '/includes/class-admin.php';
 

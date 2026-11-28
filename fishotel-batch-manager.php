@@ -268,6 +268,7 @@ class FisHotel_Batch_Manager {
         add_action( 'manage_fish_master_posts_custom_column', [$this, 'master_column_content'], 10, 2 );
 
         add_action( 'admin_enqueue_scripts', [$this, 'enqueue_batch_orders_scripts'] );
+        add_action( 'admin_enqueue_scripts', [$this, 'fishotel_enqueue_us_dates_everywhere'] ); // a calendar field reads a typed "26" as 2026
 
         add_shortcode( 'fishotel_batch', [$this, 'batch_shortcode'] );
         add_shortcode( 'fishotel_wallet', [$this, 'wallet_shortcode'] );

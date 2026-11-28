@@ -329,8 +329,10 @@ trait FisHotel_Admin {
             update_option( 'fishotel_shipping_max_per_day', max( 0, intval( $_POST['shipping_max_per_day'] ?? 6 ) ) );
 
             $existing_blacklist = get_option( 'fishotel_shipping_blacklist', [] );
-            $add_date = sanitize_text_field( $_POST['shipping_blacklist_add'] ?? '' );
-            if ( $add_date && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $add_date ) ) {
+            // Every row marked "(pending save)" posts its own date (10.38) — before, one hidden
+            // field held only the last date added. A year typed as "26" (0026) is 2026; a day
+            // that does not exist, or a year the shop cannot mean, is not stored.
+            foreach ( FisHotel_US_Dates::blocked_dates_posted( wp_unslash( $_POST['shipping_blacklist_add'] ?? [] ) ) as $add_date ) {
                 $existing_blacklist[] = $add_date;
             }
             $remove_dates = array_map( 'sanitize_text_field', (array) ( $_POST['shipping_blacklist_remove'] ?? [] ) );
@@ -419,7 +421,7 @@ trait FisHotel_Admin {
                                     <?php endforeach; ?>
                                 <?php endif; ?>
                                 </div>
-                                <input type="hidden" name="shipping_blacklist_add" id="fh-bl-add-val" value="">
+                                <p id="fh-bl-error" role="alert" style="display:none;margin:8px 0 0;color:#ff8a8a;font-size:13px;"></p>
                                 <small style="display:block;margin-top:8px;color:#aaa;">Holidays or other days you will never deliver</small>
                             </td>
                         </tr>
@@ -488,16 +490,22 @@ trait FisHotel_Admin {
             var dp      = document.getElementById('fh-bl-datepicker');
             var list    = document.getElementById('fh-bl-list');
             var empty   = document.getElementById('fh-bl-empty');
-            var addVal  = document.getElementById('fh-bl-add-val');
+            var blErr   = document.getElementById('fh-bl-error');
             // What a person reads is month-day-year (assists/us-dates.js); what is saved stays the calendar's own value.
             function fhUsDate(ymd) { var h = window.FisHotelUSDates; return h ? h.show(ymd) : ymd; }
 
+            function blSay(message) { blErr.textContent = message || ''; blErr.style.display = message ? 'block' : 'none'; }
+            dp.addEventListener('input', function(){ blSay(''); });
+
             addBtn.addEventListener('click', function(){
-                var d = dp.value;
+                var h = window.FisHotelUSDates;
+                // A year typed as "26" (the calendar holds 0026) is 2026; any other year the shop cannot mean is refused by name.
+                var d = h ? h.field(dp.value) : dp.value;
                 if (!d) return;
+                if (h && !h.inYears(d)) { blSay(h.yearRefusal(h.show(d))); return; }
+                blSay('');
                 var existing = list.querySelectorAll('span[data-date]');
                 for (var i=0; i<existing.length; i++) { if (existing[i].getAttribute('data-date') === d) return; }
-                addVal.value = d;
                 var row = document.createElement('div');
                 row.className = 'fh-bl-row';
                 row.style.cssText = 'display:flex;align-items:center;gap:10px;';
@@ -509,7 +517,13 @@ trait FisHotel_Admin {
                 rmBtn.type = 'button';
                 rmBtn.textContent = 'Remove';
                 rmBtn.style.cssText = 'background:#c0392b;color:#fff;border:none;border-radius:4px;padding:3px 10px;font-size:11px;cursor:pointer;';
-                rmBtn.addEventListener('click', function(){ row.remove(); addVal.value = ''; checkEmpty(); });
+                rmBtn.addEventListener('click', function(){ row.remove(); checkEmpty(); });
+                // Each pending row carries its own date to the save: adding a second no longer drops the first.
+                var keep = document.createElement('input');
+                keep.type = 'hidden';
+                keep.name = 'shipping_blacklist_add[]';
+                keep.value = d;
+                row.appendChild(keep);
                 row.appendChild(label);
                 row.appendChild(rmBtn);
                 list.appendChild(row);
@@ -634,14 +648,14 @@ trait FisHotel_Admin {
                     $new_deposit_amounts[$title_key] = floatval( $_POST['deposit_amount_' . $key] );
                 }
                 if ( isset( $_POST['arrival_date_' . $key] ) ) {
-                    $date = sanitize_text_field( $_POST['arrival_date_' . $key] );
-                    if ( $date && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+                    $date = FisHotel_US_Dates::field( sanitize_text_field( $_POST['arrival_date_' . $key] ) ); // a year typed as "26" (0026) is 2026
+                    if ( $date && FisHotel_US_Dates::in_years( $date ) ) {
                         $new_arrival_dates[ $batch ] = $date;
                     }
                 }
                 if ( isset( $_POST['closed_date_' . $key] ) ) {
-                    $date = sanitize_text_field( $_POST['closed_date_' . $key] );
-                    if ( $date && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+                    $date = FisHotel_US_Dates::field( sanitize_text_field( $_POST['closed_date_' . $key] ) ); // a year typed as "26" (0026) is 2026
+                    if ( $date && FisHotel_US_Dates::in_years( $date ) ) {
                         $new_closed_dates[ $batch ] = $date;
                     }
                 }
@@ -4989,7 +5003,7 @@ trait FisHotel_Admin {
         $slug = sanitize_title( $batch_name );
 
         if ( ! empty( $_POST['lc_deadline'] ) ) {
-            $ts = strtotime( $_POST['lc_deadline'] );
+            $ts = strtotime( FisHotel_US_Dates::field( sanitize_text_field( wp_unslash( $_POST['lc_deadline'] ) ) ) ); // a year typed as "26" (0026) is 2026
             if ( $ts ) update_option( 'fishotel_lastcall_deadline_' . $slug, $ts );
         }
         if ( isset( $_POST['lc_rounds'] ) ) {
