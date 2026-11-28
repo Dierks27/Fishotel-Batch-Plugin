@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.37 - FisHotel Selling Price box gone from the product screen; saved only when posted and follows Regular price (an old different one kept as a copy); Master Fish gets the new price and scientific name on the same save
- * Version:           10.37
+ * Description:       v10.38 - Dates read month-day-year (11-27-26) in wp-admin and order notes: the Blocked Dates row just added, delivery-date order notes, the Deposits table, Supplier Stock "Last fetched"; every date is picked from a calendar; a year typed as "26" is 2026; every pending Blocked Date is saved; stored dates are unchanged
+ * Version:           10.38
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
  */
@@ -11,11 +11,12 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'FISHOTEL_VERSION', '10.37' );
+define( 'FISHOTEL_VERSION', '10.38' );
 define( 'FISHOTEL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FISHOTEL_PLUGIN_FILE', __FILE__ );
 
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-helpers.php';
+require_once FISHOTEL_PLUGIN_DIR . 'includes/class-us-dates.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-delivery-rules.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-order-meta.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-selling-price.php';
@@ -267,6 +268,7 @@ class FisHotel_Batch_Manager {
         add_action( 'manage_fish_master_posts_custom_column', [$this, 'master_column_content'], 10, 2 );
 
         add_action( 'admin_enqueue_scripts', [$this, 'enqueue_batch_orders_scripts'] );
+        add_action( 'admin_enqueue_scripts', [$this, 'fishotel_enqueue_us_dates_everywhere'] ); // a calendar field reads a typed "26" as 2026
 
         add_shortcode( 'fishotel_batch', [$this, 'batch_shortcode'] );
         add_shortcode( 'fishotel_wallet', [$this, 'wallet_shortcode'] );

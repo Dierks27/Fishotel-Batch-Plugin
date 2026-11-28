@@ -338,6 +338,7 @@ function get_the_terms( $pid, $tax ) {
 require_once dirname( __DIR__ ) . '/includes/class-ship-day.php';
 require_once dirname( __DIR__ ) . '/includes/class-ship-day-paperwork.php';
 require_once dirname( __DIR__ ) . '/includes/class-ship-day-today-line.php';
+require_once dirname( __DIR__ ) . '/includes/class-us-dates.php'; // the AJAX handlers read a posted date through it
 require_once dirname( __DIR__ ) . '/includes/class-ajax.php';
 require_once dirname( __DIR__ ) . '/includes/class-admin.php';
 
@@ -579,7 +580,7 @@ $GLOBALS['fh_can'] = true;
 check( 'without the Ship Day page\'s capability: refused', $reply && ! $reply->ok );
 $_POST = [ 'nonce' => 'nonce-fishotel_ship_day_paperwork', 'delivery_date' => 'soon' ];
 $reply = fh_json( [ $host, 'ajax_ship_day_paperwork' ] );
-check( 'a bad date: a plain error', $reply && ! $reply->ok && 'Pick a valid delivery date (Y-m-d).' === $reply->data['message'] );
+check( 'a bad date: a plain error', $reply && ! $reply->ok && 'Pick a valid delivery date.' === $reply->data['message'] );
 
 section( 'settings form: capability, nonce, saved, back to Ship Day' );
 $GLOBALS['fh_options'] = [];

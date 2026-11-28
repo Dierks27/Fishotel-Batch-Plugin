@@ -317,6 +317,7 @@ trait FisHotel_Admin {
 
     public function shipping_html() {
         if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Access denied.' );
+        $this->fishotel_enqueue_us_dates(); // the Blocked Dates row just added reads MM-DD-YY
 
         // Handle save
         if ( isset( $_POST['fishotel_save_shipping'] ) && check_admin_referer( 'fishotel_save_shipping_nonce' ) ) {
@@ -328,8 +329,10 @@ trait FisHotel_Admin {
             update_option( 'fishotel_shipping_max_per_day', max( 0, intval( $_POST['shipping_max_per_day'] ?? 6 ) ) );
 
             $existing_blacklist = get_option( 'fishotel_shipping_blacklist', [] );
-            $add_date = sanitize_text_field( $_POST['shipping_blacklist_add'] ?? '' );
-            if ( $add_date && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $add_date ) ) {
+            // Every row marked "(pending save)" posts its own date (10.38) — before, one hidden
+            // field held only the last date added. A year typed as "26" (0026) is 2026; a day
+            // that does not exist, or a year the shop cannot mean, is not stored.
+            foreach ( FisHotel_US_Dates::blocked_dates_posted( wp_unslash( $_POST['shipping_blacklist_add'] ?? [] ) ) as $add_date ) {
                 $existing_blacklist[] = $add_date;
             }
             $remove_dates = array_map( 'sanitize_text_field', (array) ( $_POST['shipping_blacklist_remove'] ?? [] ) );
@@ -401,7 +404,7 @@ trait FisHotel_Admin {
                             <th style="color:#ddd;vertical-align:top;padding-top:10px;">Block Specific Dates</th>
                             <td>
                                 <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;">
-                                    <input type="date" id="fh-bl-datepicker" style="padding:5px 8px;border-radius:4px;border:1px solid #555;background:#2a2a2a;color:#fff;">
+                                    <input type="date" id="fh-bl-datepicker" style="padding:5px 8px;border-radius:4px;border:1px solid #555;background:#2a2a2a;color-scheme:dark;color:#fff;">
                                     <button type="button" id="fh-bl-add" style="background:#444;color:#ddd;border:1px solid #666;border-radius:4px;padding:6px 14px;font-size:12px;cursor:pointer;">+ Add Date</button>
                                 </div>
                                 <div id="fh-bl-list" style="display:flex;flex-direction:column;gap:6px;max-height:200px;overflow-y:auto;">
@@ -418,7 +421,7 @@ trait FisHotel_Admin {
                                     <?php endforeach; ?>
                                 <?php endif; ?>
                                 </div>
-                                <input type="hidden" name="shipping_blacklist_add" id="fh-bl-add-val" value="">
+                                <p id="fh-bl-error" role="alert" style="display:none;margin:8px 0 0;color:#ff8a8a;font-size:13px;"></p>
                                 <small style="display:block;margin-top:8px;color:#aaa;">Holidays or other days you will never deliver</small>
                             </td>
                         </tr>
@@ -487,26 +490,40 @@ trait FisHotel_Admin {
             var dp      = document.getElementById('fh-bl-datepicker');
             var list    = document.getElementById('fh-bl-list');
             var empty   = document.getElementById('fh-bl-empty');
-            var addVal  = document.getElementById('fh-bl-add-val');
+            var blErr   = document.getElementById('fh-bl-error');
+            // What a person reads is month-day-year (assists/us-dates.js); what is saved stays the calendar's own value.
+            function fhUsDate(ymd) { var h = window.FisHotelUSDates; return h ? h.show(ymd) : ymd; }
+
+            function blSay(message) { blErr.textContent = message || ''; blErr.style.display = message ? 'block' : 'none'; }
+            dp.addEventListener('input', function(){ blSay(''); });
 
             addBtn.addEventListener('click', function(){
-                var d = dp.value;
+                var h = window.FisHotelUSDates;
+                // A year typed as "26" (the calendar holds 0026) is 2026; any other year the shop cannot mean is refused by name.
+                var d = h ? h.field(dp.value) : dp.value;
                 if (!d) return;
+                if (h && !h.inYears(d)) { blSay(h.yearRefusal(h.show(d))); return; }
+                blSay('');
                 var existing = list.querySelectorAll('span[data-date]');
                 for (var i=0; i<existing.length; i++) { if (existing[i].getAttribute('data-date') === d) return; }
-                addVal.value = d;
                 var row = document.createElement('div');
                 row.className = 'fh-bl-row';
                 row.style.cssText = 'display:flex;align-items:center;gap:10px;';
                 var label = document.createElement('span');
                 label.setAttribute('data-date', d);
                 label.style.cssText = 'color:#ddd;font-size:13px;';
-                label.textContent = d + ' (pending save)';
+                label.textContent = fhUsDate(d) + ' (pending save)';
                 var rmBtn = document.createElement('button');
                 rmBtn.type = 'button';
                 rmBtn.textContent = 'Remove';
                 rmBtn.style.cssText = 'background:#c0392b;color:#fff;border:none;border-radius:4px;padding:3px 10px;font-size:11px;cursor:pointer;';
-                rmBtn.addEventListener('click', function(){ row.remove(); addVal.value = ''; checkEmpty(); });
+                rmBtn.addEventListener('click', function(){ row.remove(); checkEmpty(); });
+                // Each pending row carries its own date to the save: adding a second no longer drops the first.
+                var keep = document.createElement('input');
+                keep.type = 'hidden';
+                keep.name = 'shipping_blacklist_add[]';
+                keep.value = d;
+                row.appendChild(keep);
                 row.appendChild(label);
                 row.appendChild(rmBtn);
                 list.appendChild(row);
@@ -631,14 +648,14 @@ trait FisHotel_Admin {
                     $new_deposit_amounts[$title_key] = floatval( $_POST['deposit_amount_' . $key] );
                 }
                 if ( isset( $_POST['arrival_date_' . $key] ) ) {
-                    $date = sanitize_text_field( $_POST['arrival_date_' . $key] );
-                    if ( $date && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+                    $date = FisHotel_US_Dates::field( sanitize_text_field( $_POST['arrival_date_' . $key] ) ); // a year typed as "26" (0026) is 2026
+                    if ( $date && FisHotel_US_Dates::in_years( $date ) ) {
                         $new_arrival_dates[ $batch ] = $date;
                     }
                 }
                 if ( isset( $_POST['closed_date_' . $key] ) ) {
-                    $date = sanitize_text_field( $_POST['closed_date_' . $key] );
-                    if ( $date && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+                    $date = FisHotel_US_Dates::field( sanitize_text_field( $_POST['closed_date_' . $key] ) ); // a year typed as "26" (0026) is 2026
+                    if ( $date && FisHotel_US_Dates::in_years( $date ) ) {
                         $new_closed_dates[ $batch ] = $date;
                     }
                 }
@@ -877,15 +894,15 @@ trait FisHotel_Admin {
                                     </div>
                                     <div>
                                         <label style="display:block;color:#aaa;font-size:12px;margin-bottom:4px;">Closed Date</label>
-                                        <input type="date" name="closed_date_<?php echo $key; ?>" value="<?php echo esc_attr( $closed_date ); ?>" style="background:#2a2a2a;border:1px solid #555;color:#fff;padding:5px 8px;border-radius:4px;width:140px;">
+                                        <input type="date" name="closed_date_<?php echo $key; ?>" value="<?php echo esc_attr( $closed_date ); ?>" style="background:#2a2a2a;color-scheme:dark;border:1px solid #555;color:#fff;padding:5px 8px;border-radius:4px;width:140px;">
                                     </div>
                                     <div>
                                         <label style="display:block;color:#aaa;font-size:12px;margin-bottom:4px;">Close Time</label>
-                                        <input type="time" name="closed_time_<?php echo $key; ?>" value="<?php echo esc_attr( $closed_time_val ); ?>" style="background:#2a2a2a;border:1px solid #555;color:#fff;padding:5px 8px;border-radius:4px;width:100px;">
+                                        <input type="time" name="closed_time_<?php echo $key; ?>" value="<?php echo esc_attr( $closed_time_val ); ?>" style="background:#2a2a2a;color-scheme:dark;border:1px solid #555;color:#fff;padding:5px 8px;border-radius:4px;width:100px;">
                                     </div>
                                     <div>
                                         <label style="display:block;color:#aaa;font-size:12px;margin-bottom:4px;">Arrival Date</label>
-                                        <input type="date" name="arrival_date_<?php echo $key; ?>" value="<?php echo esc_attr( $arrival_date ); ?>" style="background:#2a2a2a;border:1px solid #555;color:#fff;padding:5px 8px;border-radius:4px;width:140px;">
+                                        <input type="date" name="arrival_date_<?php echo $key; ?>" value="<?php echo esc_attr( $arrival_date ); ?>" style="background:#2a2a2a;color-scheme:dark;border:1px solid #555;color:#fff;padding:5px 8px;border-radius:4px;width:140px;">
                                     </div>
                                     <div>
                                         <label style="display:block;color:#aaa;font-size:12px;margin-bottom:4px;">Preview Day</label>
@@ -1730,7 +1747,7 @@ trait FisHotel_Admin {
                                 <td><?php echo esc_html( $humble_username ?: 'Not set' ); ?></td>
                                 <td><strong><?php echo esc_html( $batch_name ); ?></strong></td>
                                 <td>$<?php echo number_format( $total, 2 ); ?></td>
-                                <td><?php echo esc_html( $req->post_date ); ?></td>
+                                <td><?php echo esc_html( FisHotel_US_Dates::show_datetime( $req->post_date ) ); ?></td>
                                 <td><?php echo $paid_html; ?></td>
                                 <td style="white-space:nowrap;">
                                     <a href="<?php echo admin_url( 'post.php?post=' . $req->ID . '&action=edit' ); ?>" class="button button-small" style="background:#3498db;color:#fff;" title="View Fish">View</a>
@@ -4196,7 +4213,7 @@ trait FisHotel_Admin {
         echo '<input type="hidden" name="batch_name" value="' . esc_attr( $selected ) . '">';
         echo '<label style="color:#aaa;font-size:13px;">Deadline:</label>';
         $dl_val = $lc_deadline ? date( 'Y-m-d\TH:i', $lc_deadline ) : '';
-        echo '<input type="datetime-local" name="lc_deadline" value="' . esc_attr( $dl_val ) . '" style="padding:5px 8px;border-radius:4px;border:1px solid #555;background:#2a2a2a;color:#fff;">';
+        echo '<input type="datetime-local" name="lc_deadline" value="' . esc_attr( $dl_val ) . '" style="padding:5px 8px;border-radius:4px;border:1px solid #555;background:#2a2a2a;color-scheme:dark;color:#fff;">';
         echo '<label style="color:#aaa;font-size:13px;margin-left:12px;">Rounds:</label>';
         echo '<input type="number" name="lc_rounds" value="' . esc_attr( $lc_rounds_val ) . '" min="1" max="10" style="width:60px;padding:5px 8px;border-radius:4px;border:1px solid #555;background:#2a2a2a;color:#fff;">';
         echo '<button type="submit" style="background:#444;color:#ddd;border:1px solid #666;border-radius:4px;padding:6px 16px;font-size:12px;cursor:pointer;">Save</button>';
@@ -4986,7 +5003,7 @@ trait FisHotel_Admin {
         $slug = sanitize_title( $batch_name );
 
         if ( ! empty( $_POST['lc_deadline'] ) ) {
-            $ts = strtotime( $_POST['lc_deadline'] );
+            $ts = strtotime( FisHotel_US_Dates::field( sanitize_text_field( wp_unslash( $_POST['lc_deadline'] ) ) ) ); // a year typed as "26" (0026) is 2026
             if ( $ts ) update_option( 'fishotel_lastcall_deadline_' . $slug, $ts );
         }
         if ( isset( $_POST['lc_rounds'] ) ) {
@@ -5399,7 +5416,7 @@ trait FisHotel_Admin {
             <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px;">
                 <div>
                     <label for="fh-sd-date" style="color:#aaa;font-size:12px;display:block;margin-bottom:4px;">Delivery Date</label>
-                    <input type="date" id="fh-sd-date" value="<?php echo esc_attr( $sd_default ); ?>" style="padding:7px 10px;border-radius:4px;border:1px solid #555;background:#2a2a2a;color:#fff;">
+                    <input type="date" id="fh-sd-date" value="<?php echo esc_attr( $sd_default ); ?>" style="padding:7px 10px;border-radius:4px;border:1px solid #555;background:#2a2a2a;color-scheme:dark;color:#fff;">
                 </div>
                 <label style="color:#ddd;font-size:13px;display:flex;align-items:center;gap:6px;padding-bottom:8px;">
                     <input type="checkbox" id="fh-sd-slips" value="1"> Also print per-order packing slips

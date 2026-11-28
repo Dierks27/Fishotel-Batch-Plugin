@@ -71,4 +71,24 @@ trait FisHotel_Helpers {
         update_user_meta( $user_id, '_fishotel_deposit_balance', $current + $amount );
     }
 
+    /**
+     * Load assists/us-dates.js (window.FisHotelUSDates) on the wp-admin page
+     * being drawn: the browser's twin of FisHotel_US_Dates, for a page whose own
+     * script shows a date. Called while the page renders, so it lands in the footer.
+     */
+    private function fishotel_enqueue_us_dates() {
+        wp_enqueue_script( 'fishotel-us-dates', plugins_url( 'assists/us-dates.js', FISHOTEL_PLUGIN_FILE ), [], FISHOTEL_VERSION, true );
+    }
+
+    /**
+     * Every wp-admin page (10.38): assists/us-dates.js is on it, so every calendar
+     * field there — the order's FisHotel Delivery Date, Blocked Dates, a batch's
+     * Closed and Arrival dates, Ship Day, the Last Call deadline — reads a year
+     * typed as "26" as 2026 in front of the person. A browser alone keeps 0026.
+     * Hooked on admin_enqueue_scripts.
+     */
+    public function fishotel_enqueue_us_dates_everywhere() {
+        $this->fishotel_enqueue_us_dates();
+    }
+
 }

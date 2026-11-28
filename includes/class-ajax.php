@@ -1755,7 +1755,7 @@ trait FisHotel_Ajax {
             wp_send_json_error( [ 'message' => 'Ship Day module not loaded.' ] );
         }
 
-        $date  = sanitize_text_field( wp_unslash( (string) ( $_POST['delivery_date'] ?? '' ) ) );
+        $date  = FisHotel_US_Dates::field( sanitize_text_field( wp_unslash( (string) ( $_POST['delivery_date'] ?? '' ) ) ) ); // a year typed as "26" (0026) is 2026
         $slips = '1' === (string) ( $_POST['include_slips'] ?? '0' );
 
         $result = FisHotel_Ship_Day::render( $date, $slips );
@@ -1778,7 +1778,7 @@ trait FisHotel_Ajax {
         if ( ! current_user_can( FisHotel_Ship_Day::CAPABILITY ) || ! wp_verify_nonce( (string) ( $_POST['nonce'] ?? '' ), FisHotel_Ship_Day_Paperwork::PLAN_ACTION ) ) {
             wp_send_json_error( [ 'message' => 'Unauthorized.' ] );
         }
-        $date = sanitize_text_field( wp_unslash( (string) ( $_POST['delivery_date'] ?? '' ) ) );
+        $date = FisHotel_US_Dates::field( sanitize_text_field( wp_unslash( (string) ( $_POST['delivery_date'] ?? '' ) ) ) );
         $plan = FisHotel_Ship_Day_Paperwork::plan( $date );
         if ( is_wp_error( $plan ) ) {
             wp_send_json_error( [ 'message' => $plan->get_error_message() ] );
