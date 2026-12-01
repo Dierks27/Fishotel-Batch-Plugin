@@ -1786,4 +1786,33 @@ trait FisHotel_Ajax {
         wp_send_json_success( $plan );
     }
 
+    /**
+     * Local pickups (10.39): the plan for one day's paid pickups (or one order:
+     * "Print again"), the same shape as the day's paperwork. Reads only.
+     * POST: day (Y-m-d), order_id (optional).
+     */
+    public function ajax_pickup_paperwork() {
+        if ( ! current_user_can( FisHotel_Ship_Day::CAPABILITY ) || ! wp_verify_nonce( (string) ( $_POST['nonce'] ?? '' ), FisHotel_Ship_Day_Paperwork::PICKUP_ACTION ) ) {
+            wp_send_json_error( [ 'message' => 'Unauthorized.' ] );
+        }
+        $day  = FisHotel_US_Dates::field( sanitize_text_field( wp_unslash( (string) ( $_POST['day'] ?? '' ) ) ) );
+        $plan = FisHotel_Ship_Day_Paperwork::pickup_plan( $day, (int) ( $_POST['order_id'] ?? 0 ) );
+        if ( is_wp_error( $plan ) ) {
+            wp_send_json_error( [ 'message' => $plan->get_error_message() ] );
+        }
+        wp_send_json_success( $plan );
+    }
+
+    /**
+     * Local pickups (10.39): the browser put these orders' invoices in a file —
+     * the "printed" tick on their rows. POST: order_ids[].
+     */
+    public function ajax_pickup_paperwork_done() {
+        if ( ! current_user_can( FisHotel_Ship_Day::CAPABILITY ) || ! wp_verify_nonce( (string) ( $_POST['nonce'] ?? '' ), FisHotel_Ship_Day_Paperwork::PICKUP_ACTION ) ) {
+            wp_send_json_error( [ 'message' => 'Unauthorized.' ] );
+        }
+        $ids = isset( $_POST['order_ids'] ) ? array_map( 'intval', (array) wp_unslash( $_POST['order_ids'] ) ) : [];
+        wp_send_json_success( [ 'marked' => FisHotel_Ship_Day_Paperwork::mark_pickups_printed( $ids ), 'at' => current_time( 'mysql' ) ] );
+    }
+
 }

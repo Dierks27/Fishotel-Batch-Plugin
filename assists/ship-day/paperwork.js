@@ -502,6 +502,7 @@
         var images = {};
         var sheets = plan.sheets || {};
 
+        var included = []; // order ids whose invoice is in the Brother file (local pickups' "printed" tick, 10.39)
         var invoiceTotal = 0;
         boxes.forEach(function (b) { invoiceTotal += (b.invoices || []).length; });
         var invoiceDone = 0;
@@ -523,6 +524,7 @@
                     var invDoc = await L.PDFDocument.load(bytes, { ignoreEncryption: true });
                     var copied = await brother.copyPages(invDoc, invDoc.getPageIndices());
                     copied.forEach(function (p) { brother.addPage(p); });
+                    included.push(inv.order_id);
                 } catch (e) {
                     warnings.push('Order #' + inv.number + ': its invoice could not be fetched or read — not in the file.');
                 }
@@ -573,7 +575,7 @@
         }
 
         progress('Saving the files...');
-        var out = { brother: null, rx: null, brotherPages: brother.getPageCount(), rxPages: rx.getPageCount(), warnings: warnings };
+        var out = { brother: null, rx: null, brotherPages: brother.getPageCount(), rxPages: rx.getPageCount(), warnings: warnings, included: included };
         if (out.brotherPages > 0) {
             out.brother = await brother.save();
         } else {
@@ -581,7 +583,8 @@
         }
         if (out.rxPages > 0) {
             out.rx = await rx.save();
-        } else {
+        } else if (plan.kind !== 'pickups') { // a pickup has no label printer file at all
+
             warnings.push('Nothing to print on the RX106HD (no shipping-labels PDF and no "Invoice" products).');
         }
         return out;
@@ -813,9 +816,174 @@
         }
         if (doc.readyState === 'loading') {
             doc.addEventListener('DOMContentLoaded', start);
+            doc.addEventListener('DOMContentLoaded', function () { bindPickups(win); });
         } else {
             start();
+            bindPickups(win);
         }
+    }
+
+    /**
+     * Local pickups (10.39): "Print paperwork for today's / tomorrow's pickups"
+     * and each row's Print / Print again. The same route as the day's
+     * paperwork: the plan from the server (FisHotel_Ship_Day_Paperwork::
+     * pickup_plan()), makeFiles() in the browser, the Open to print /
+     * Download links and the Print Watcher's folder (its own box in the
+     * pickups panel). Then the server is told which orders' invoices are in
+     * the file, and their rows get the "printed" tick.
+     */
+    function bindPickups(win) {
+        var doc = win.document;
+        var panel = doc.getElementById('fh-pickups');
+        if (!panel) {
+            return;
+        }
+        var statusEl = doc.getElementById('fh-pu-paperwork-status');
+        var warnEl = doc.getElementById('fh-pu-paperwork-warnings');
+        var filesEl = doc.getElementById('fh-pu-paperwork-files');
+        var sendEl = doc.getElementById('fh-pu-paperwork-send');
+        var watcher = null;
+        try {
+            if (sendEl && win.FisHotelPrintWatcher) {
+                watcher = win.FisHotelPrintWatcher.mount(win, sendEl);
+            }
+        } catch (e) {
+            watcher = null;
+        }
+        var busy = false;
+        var urls = [];
+        function status(text) {
+            statusEl.style.display = text ? 'block' : 'none';
+            statusEl.textContent = text || '';
+        }
+        function showWarnings(list) {
+            warnEl.innerHTML = '';
+            (list || []).forEach(function (w) {
+                var li = doc.createElement('li');
+                li.textContent = w;
+                warnEl.appendChild(li);
+            });
+            warnEl.style.display = list && list.length ? 'block' : 'none';
+        }
+        function post(fields) {
+            var fd = new win.FormData();
+            Object.keys(fields).forEach(function (k) {
+                [].concat(fields[k]).forEach(function (v) { fd.append(k, v); });
+            });
+            return win.fetch(panel.getAttribute('data-ajax'), { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (r) { return r.json(); });
+        }
+        function tick(ids) {
+            ids.forEach(function (id) {
+                var el = doc.querySelector('[data-pu-printed="' + id + '"]');
+                if (el) {
+                    el.textContent = '\u2713 printed just now';
+                }
+                var b = doc.querySelector('.fh-pu-paperwork[data-order="' + id + '"]');
+                if (b) {
+                    b.textContent = 'Print again';
+                }
+            });
+        }
+        function run(btn) {
+            if (busy) {
+                return;
+            }
+            if (!win.PDFLib) {
+                status('The PDF library did not load — reload the page and try again.');
+                return;
+            }
+            busy = true;
+            btn.disabled = true;
+            urls.forEach(function (u) { win.URL.revokeObjectURL(u); });
+            urls = [];
+            filesEl.innerHTML = '';
+            filesEl.style.display = 'none';
+            showWarnings([]);
+            if (watcher) {
+                watcher.clearFiles();
+            }
+            var straight = !!(watcher && watcher.hasFolder());
+            var tab = straight ? null : win.open('', '_blank');
+            status('Planning the pickups...');
+            var fields = { action: panel.getAttribute('data-action'), nonce: panel.getAttribute('data-nonce'), day: btn.getAttribute('data-day') || '' };
+            if (btn.getAttribute('data-order')) {
+                fields.order_id = btn.getAttribute('data-order');
+            }
+            post(fields).then(function (resp) {
+                if (!resp || !resp.success) {
+                    throw new Error(resp && resp.data && resp.data.message ? resp.data.message : 'The plan could not be made.');
+                }
+                var plan = resp.data;
+                if (!plan.boxes || !plan.boxes.length) {
+                    if (tab) { try { tab.close(); } catch (e) { /* ignore */ } }
+                    showWarnings(plan.warnings);
+                    status('Nothing to print: no paid pickup of that day is waiting for its paperwork (each prints once; use Print again on a row).');
+                    return null;
+                }
+                return makeFiles(plan, browserIo(win), win.PDFLib, status).then(function (out) {
+                    showWarnings(out.warnings);
+                    if (!out.brother) {
+                        if (tab) { try { tab.close(); } catch (e) { /* ignore */ } }
+                        status('Nothing could be put in the file.');
+                        return null;
+                    }
+                    var url = win.URL.createObjectURL(new win.Blob([out.brother], { type: 'application/pdf' }));
+                    urls.push(url);
+                    var row = doc.createElement('p');
+                    row.style.margin = '4px 0';
+                    var strong = doc.createElement('strong');
+                    strong.textContent = plan.files.brother;
+                    row.appendChild(strong);
+                    row.appendChild(doc.createTextNode(' — ' + out.brotherPages + ' page' + (out.brotherPages === 1 ? '' : 's') + ', print on the Brother: '));
+                    var open = doc.createElement('a');
+                    open.href = url;
+                    open.target = '_blank';
+                    open.rel = 'noopener';
+                    open.textContent = 'Open to print';
+                    open.style.color = '#2986cc';
+                    row.appendChild(open);
+                    row.appendChild(doc.createTextNode(' · '));
+                    var dl = doc.createElement('a');
+                    dl.href = url;
+                    dl.download = plan.files.brother;
+                    dl.textContent = 'Download';
+                    dl.style.color = '#2986cc';
+                    row.appendChild(dl);
+                    filesEl.appendChild(row);
+                    filesEl.style.display = 'block';
+                    var tabOpen = false;
+                    if (tab) {
+                        try { tab.location.href = url; tabOpen = !tab.closed; } catch (e) { /* the links still work */ }
+                    }
+                    var n = plan.boxes.length;
+                    status('Done: ' + n + ' pickup' + (n === 1 ? '' : 's') + '. ' + (straight ? 'The file is ready below.' : 'The file opened in its own tab — press Print there once (or use the links below).'));
+                    if (watcher) {
+                        watcher.setFiles([{ printer: 'Brother', name: plan.files.brother, bytes: out.brother, tab: tabOpen }]);
+                    }
+                    var ids = out.included || [];
+                    if (!ids.length) {
+                        return null;
+                    }
+                    return post({ action: panel.getAttribute('data-done'), nonce: panel.getAttribute('data-nonce'), 'order_ids[]': ids.map(String) }).then(function (r) {
+                        if (r && r.success && r.data && r.data.marked) {
+                            tick(r.data.marked);
+                        }
+                    });
+                });
+            }).catch(function (e) {
+                if (tab) { try { tab.close(); } catch (x) { /* ignore */ } }
+                status('Could not make the pickups\' paperwork: ' + (e && e.message ? e.message : 'request failed') + '.');
+            }).then(function () {
+                busy = false;
+                btn.disabled = false;
+            });
+        }
+        panel.addEventListener('click', function (e) {
+            var btn = e.target && e.target.closest ? e.target.closest('.fh-pu-paperwork') : null;
+            if (btn) {
+                run(btn);
+            }
+        });
     }
 
     return {
@@ -823,6 +991,7 @@
         isPdf: isPdf,
         wrapText: wrapText,
         repeatIndices: repeatIndices,
-        bindPage: bindPage
+        bindPage: bindPage,
+        bindPickups: bindPickups
     };
 }));

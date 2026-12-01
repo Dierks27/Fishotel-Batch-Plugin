@@ -19,10 +19,13 @@ require_once FISHOTEL_PLUGIN_DIR . 'includes/class-helpers.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-us-dates.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-delivery-rules.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-order-meta.php';
+require_once FISHOTEL_PLUGIN_DIR . 'includes/class-holidays.php';
+require_once FISHOTEL_PLUGIN_DIR . 'includes/class-pickup.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-selling-price.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-ship-day.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-ship-day-today-line.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-ship-day-paperwork.php';
+require_once FISHOTEL_PLUGIN_DIR . 'includes/class-pickup-admin.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-ajax.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-woocommerce.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-shortcodes.php';
@@ -180,6 +183,9 @@ class FisHotel_Batch_Manager {
         add_action( 'admin_menu', [$this, 'add_ship_day_menu'], 20 ); // after the Misc plugin's FisHotel Tools menu (priority 10)
         if ( is_admin() ) {
             FisHotel_Ship_Day_Today_Line::register(); // the Ship Day line on the Misc plugin's Today page
+            FisHotel_Pickup_Admin::register();         // "Customer coming today" on the Misc plugin's Today page (10.39)
+            FisHotel_Pickup_Admin::register_columns(); // the PICKUP badge in ShipTracker's date column (10.39)
+            add_action( 'admin_init', [ 'FisHotel_Pickup_Admin', 'tidy' ] ); // once, after pickup is switched on with theme 1.33.0
         }
         add_action( 'admin_init', [$this, 'register_settings'] );
         add_action( 'rest_api_init', [$this, 'register_rest_routes'] );
@@ -327,6 +333,8 @@ class FisHotel_Batch_Manager {
         add_action( 'wp_ajax_fishotel_get_packing_list',       [$this, 'ajax_get_packing_list'] ); // legacy Packing Lists (kept for back-compat)
         add_action( 'wp_ajax_fishotel_get_ship_day',           [$this, 'ajax_get_ship_day'] );
         add_action( 'wp_ajax_fishotel_ship_day_paperwork',     [$this, 'ajax_ship_day_paperwork'] ); // the day's paperwork: the plan (10.35)
+        add_action( 'wp_ajax_fishotel_pickup_paperwork',       [$this, 'ajax_pickup_paperwork'] );      // local pickups' invoices: the plan (10.39)
+        add_action( 'wp_ajax_fishotel_pickup_paperwork_done',  [$this, 'ajax_pickup_paperwork_done'] ); // ... the "printed" tick (10.39)
 
         add_action( 'woocommerce_after_checkout_form', [$this, 'add_return_to_fish_button'] );
         add_action( 'woocommerce_thankyou', [$this, 'add_return_to_fish_button'] );
@@ -347,6 +355,16 @@ class FisHotel_Batch_Manager {
         add_action( 'woocommerce_checkout_order_processed',          [$this, 'fishotel_shipping_date_safety_net'] );
         add_action( 'woocommerce_order_status_processing',           [$this, 'fishotel_shipping_date_status_check'], 5 );
         add_action( 'woocommerce_order_status_completed',            [$this, 'fishotel_shipping_date_status_check'], 5 );
+
+        // Local pickup (10.39) — switched off until the owner ticks it on Batch HQ → Delivery.
+        FisHotel_Pickup::set_inherited_source( [ $this, 'fishotel_pickup_inherited_date' ] );
+        add_filter( 'woocommerce_cart_shipping_packages',            [ 'FisHotel_Pickup', 'filter_packages' ], 30 );
+        add_filter( 'woocommerce_package_rates',                     [ 'FisHotel_Pickup', 'filter_rates' ], 20, 2 ); // before the theme's $0 rule (100)
+        add_filter( 'woocommerce_update_order_review_fragments',     [ $this, 'fishotel_date_zone_fragment' ] );
+        add_action( 'woocommerce_order_details_before_order_table',  [ 'FisHotel_Pickup', 'order_page_block' ] );
+        add_action( 'woocommerce_email_after_order_table',           [ 'FisHotel_Pickup', 'email_block' ], 10, 4 );
+        add_filter( 'woocommerce_email_subject_customer_completed_order', [ 'FisHotel_Pickup', 'completed_subject' ], 10, 2 );
+        add_filter( 'woocommerce_email_heading_customer_completed_order', [ 'FisHotel_Pickup', 'completed_heading' ], 10, 2 );
     }
 
     // ─── Helpers — Arrival Species ──────────────────────────────────────
@@ -1126,6 +1144,8 @@ new FisHotel_Casino();
 new FisHotel_Arcade();
 new FisHotel_GitHub_Updater( __FILE__ );
 FisHotel_Delivery_Rules::register_hooks(); // rebuild the memoised rules when a fishotel_shipping_* option changes
+FisHotel_Holidays::register_hooks();       // UPS holidays closed by rule: added to what readers of the blocked dates get (10.39)
+FisHotel_Pickup::register_hooks();         // rebuild the pickup rules when a pickup or shipping option changes (10.39)
 
 register_activation_hook( __FILE__, function() {
     if ( ! wp_next_scheduled( 'fishotel_verification_cron' ) ) {

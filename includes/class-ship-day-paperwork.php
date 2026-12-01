@@ -78,6 +78,9 @@ class FisHotel_Ship_Day_Paperwork {
 
     /** The plan request (wp_ajax_) and its nonce. */
     const PLAN_ACTION = 'fishotel_ship_day_paperwork';
+    /** Local pickups (10.39): the plan for a day's pickups, and "these were put in a file". */
+    const PICKUP_ACTION      = 'fishotel_pickup_paperwork';
+    const PICKUP_DONE_ACTION = 'fishotel_pickup_paperwork_done';
     /** The settings form (admin-post.php) and its nonce. */
     const SAVE_ACTION = 'fishotel_ship_day_paperwork_settings';
     /** ?paperwork=saved after the settings form. */
@@ -544,6 +547,123 @@ class FisHotel_Ship_Day_Paperwork {
             'pages'          => $dests ? FisHotel_Ship_Day::print_pages( $ymd, $dests, FisHotel_Ship_Day::totals( $dests ) ) : null,
             'warnings'       => $warnings,
         ];
+    }
+
+    /**
+     * Local pickups (10.39): the same plan shape for a day's PAID pickups —
+     * each order once (not yet printed), oldest first — or for one order
+     * ($order_id, "Print again"). Each pickup is a "box" of its own: its
+     * invoice (the invoice plugin's own link, as for a shipped box) and one
+     * acclimation sheet. Nothing for the carrier or the box: no shipping
+     * labels, no product sheets, no pick list. One Brother file, named for
+     * the Print Watcher (BROTHER_ prefix). Reads only; the browser reports
+     * what it put in the file (mark_pickups_printed()).
+     *
+     * @return array|WP_Error
+     */
+    public static function pickup_plan( $day, $order_id = 0 ) {
+        $day      = trim( (string) $day );
+        $order_id = (int) $order_id;
+        if ( ! class_exists( 'FisHotel_Pickup' ) ) {
+            return new WP_Error( 'fishotel_pickup_off', 'Local pickup is not loaded.' );
+        }
+        $settings = self::settings();
+        $wpo      = self::invoice_plugin_active();
+        $warnings = [];
+        if ( ! $wpo ) {
+            $warnings[] = 'The "PDF Invoices & Packing Slips for WooCommerce" plugin is not active, so there are no invoices to print.';
+        }
+        $acclimation = self::static_file( $settings['acclimation_id'], $problem );
+        if ( ! $acclimation ) {
+            $warnings[] = 'No acclimation sheet PDF is chosen (or it is gone from the Media Library) — skipped. Choose it under Paperwork settings.';
+        }
+        $orders = [];
+        if ( $order_id > 0 ) {
+            $o = FisHotel_Order_Meta::order( $order_id );
+            if ( ! $o || ! FisHotel_Pickup::handles( $o ) ) {
+                return new WP_Error( 'fishotel_pickup_not', 'Order #' . $order_id . ' is not a local pickup.' );
+            }
+            $orders = [ $o ];
+        } elseif ( FisHotel_Delivery_Rules::is_ymd( $day ) ) {
+            $found = FisHotel_Order_Meta::query( [ 'status' => [ 'processing', 'on-hold' ], 'limit' => -1 ], [ [ 'key' => FisHotel_Pickup::META, 'value' => '1', 'compare' => '=' ] ] );
+            foreach ( $found as $o ) {
+                if ( FisHotel_Pickup::date( $o ) !== $day ) {
+                    continue;
+                }
+                if ( 'processing' !== $o->get_status() ) {
+                    $warnings[] = 'Order #' . $o->get_order_number() . ': not paid yet — left out.';
+                    continue;
+                }
+                if ( '' !== trim( (string) $o->get_meta( FisHotel_Pickup::META_PRINTED ) ) ) {
+                    continue; // each order once; "Print again" on its row
+                }
+                $orders[] = $o;
+            }
+            usort( $orders, function ( $a, $b ) { return $a->get_id() <=> $b->get_id(); } );
+        }
+        $boxes = [];
+        $ids   = [];
+        foreach ( $orders as $o ) {
+            $number   = (string) $o->get_order_number();
+            $invoices = [];
+            if ( $wpo ) {
+                $url = self::invoice_url( $o );
+                if ( '' === $url ) {
+                    $warnings[] = 'Order #' . $number . ': the invoice plugin gave no invoice link — its invoice is not in the file.';
+                } else {
+                    $invoices[] = [ 'order_id' => (int) $o->get_id(), 'number' => $number, 'url' => $url ];
+                }
+            }
+            $ids[]   = (int) $o->get_id();
+            $boxes[] = [
+                'label'    => 'Order #' . $number . ' — local pickup',
+                'customer' => trim( $o->get_billing_first_name() . ' ' . $o->get_billing_last_name() ),
+                'invoices' => $invoices,
+                'sheets'   => [],
+            ];
+        }
+        if ( $order_id > 0 ) {
+            $name = 'BROTHER_pickup_' . $order_id . '.pdf';
+        } else {
+            $part = count( $ids ) > 6 ? $ids[0] . '-to-' . end( $ids ) : implode( '-', $ids );
+            $name = 'BROTHER_pickups_' . $day . ( '' !== $part ? '_' . $part : '' ) . '.pdf';
+        }
+        return [
+            'kind'           => 'pickups',
+            'delivery'       => $day,
+            'ship'           => $day,
+            'files'          => [ 'brother' => $name, 'rx' => '' ],
+            'label_copies'   => 1,
+            'invoice_plugin' => $wpo,
+            'acclimation'    => $acclimation,
+            'labels'         => null,
+            'boxes'          => $boxes,
+            'sheets'         => (object) [],
+            'pages'          => null,
+            'orders'         => $ids,
+            'warnings'       => $warnings,
+        ];
+    }
+
+    /**
+     * The browser put these pickups' invoices in a file: remember it on each
+     * order (the "printed" tick on its row), so the day's button prints each
+     * order once. Only marked local pickups are written.
+     *
+     * @return int[] the ids marked
+     */
+    public static function mark_pickups_printed( array $ids ) {
+        $done = [];
+        $now  = function_exists( 'current_time' ) ? current_time( 'mysql' ) : gmdate( 'Y-m-d H:i:s' );
+        foreach ( array_unique( array_map( 'intval', $ids ) ) as $id ) {
+            $o = $id > 0 ? FisHotel_Order_Meta::order( $id ) : null;
+            if ( ! $o || ! class_exists( 'FisHotel_Pickup' ) || '1' !== (string) $o->get_meta( FisHotel_Pickup::META ) || ! in_array( $o->get_status(), [ 'processing', 'completed' ], true ) ) {
+                continue;
+            }
+            FisHotel_Order_Meta::update( $o, FisHotel_Pickup::META_PRINTED, $now );
+            $done[] = $id;
+        }
+        return $done;
     }
 
     /** PDFs in the Media Library, newest first (attachment id => label). */
