@@ -19,7 +19,7 @@
  * marked behave exactly as before. handles() is what Batch acts on: a marked
  * order always (so a pickup never falls off the list if the switch is turned
  * off again), an order known only by its shipping line only while the switch
- * is on.
+ * is on and theme_ready() passes.
  *
  * THE THEME. theme_ready() is true when the theme says it knows pickups
  * (FISHOTEL_THEME_PICKUP_AWARE, theme 1.33.0) or has no open-order code at
@@ -237,7 +237,10 @@ class FisHotel_Pickup {
         return self::line_is_pickup( $order );
     }
 
-    /** What Batch acts on: a marked order always; one known only by its line while the switch is on. */
+    /**
+     * What Batch acts on: a marked order always; one known only by its line while the switch is on
+     * and the theme knows pickups (the same gate as the offer, the tick box and the tidy).
+     */
     public static function handles( $order ) {
         $order = self::as_order( $order );
         if ( ! $order ) {
@@ -246,7 +249,7 @@ class FisHotel_Pickup {
         if ( '1' === (string) $order->get_meta( self::META ) ) {
             return true;
         }
-        return self::enabled() && self::line_is_pickup( $order );
+        return self::enabled() && self::theme_ready() && self::line_is_pickup( $order );
     }
 
     /** The pickup day (YYYY-MM-DD) or ''. */

@@ -49,6 +49,18 @@ check( 'switch off: a marked pickup is still a pickup (it stays on the list)', F
 fh_t_world( [ 'unset' => [ 'fishotel_pickup_enabled' ] ] );
 check( 'switch never saved = off', ! FisHotel_Pickup::enabled() );
 
+section( 'Switch on beside theme 1.32.1: an order known only by its line is left as today (one gate)' );
+// Integration walk, install check (b): with the switch ticked and the old theme, order #34185 (a Local pickup
+// line and a delivery date) was drawn as a pickup with "No pickup day chosen", and pressing Update deleted its
+// delivery date and wrote the marker - a pickup made while the theme gate failed.
+fh_t_world();
+FisHotel_Pickup::set_theme_ready( false );
+check( 'theme not ready: a pickup line alone is not acted on', ! FisHotel_Pickup::handles( $lp ) );
+check( 'theme not ready: a marked pickup is still a pickup (it stays on the list)', FisHotel_Pickup::handles( $marked ) );
+FisHotel_Pickup::set_theme_ready( true );
+check( 'theme ready: a pickup line is acted on', FisHotel_Pickup::handles( $lp ) );
+FisHotel_Pickup::set_theme_ready( null );
+
 section( 'Pickup ids' );
 foreach ( [ 'local_pickup:fishotel' => true, 'local_pickup:3' => true, 'pickup_location:0' => true, 'local_pickup' => true, 'flat_rate:1' => false, '' => false, 'free_shipping:2' => false ] as $id => $want ) {
     same( "'$id'", $want, FisHotel_Pickup::is_pickup_id( $id ) );
