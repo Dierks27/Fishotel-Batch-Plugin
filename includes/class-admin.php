@@ -5410,13 +5410,13 @@ trait FisHotel_Admin {
         <?php $this->render_invoicing_tabs( 'ship-day' ); ?>
         <?php endif; ?>
 
-        <?php
-        // Local pickups (10.39): at the top, every day of the week.
+<?php
+        // Local pickups (10.39): at the top, every day of the week. (The tag sits at the start of the line and
+        // the newline after it is PHP's, so with no pickups the page is byte for byte 10.38's.)
         if ( class_exists( 'FisHotel_Pickup_Admin' ) && function_exists( 'wc_get_orders' ) ) {
             echo FisHotel_Pickup_Admin::panel_html(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside
         }
-        ?>
-
+?>
         <!-- ═══ Ship Day ═══ -->
         <div style="background:#1e1e1e;border:1px solid #444;border-radius:8px;padding:24px;max-width:960px;" class="fh-no-print">
             <?php $sd_today_url = function_exists( 'menu_page_url' ) ? (string) menu_page_url( 'fishotel-misc-today', false ) : ''; ?>
