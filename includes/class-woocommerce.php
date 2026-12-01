@@ -671,6 +671,8 @@ trait FisHotel_WooCommerce {
         $state = FisHotel_Pickup::checkout_state();
         ob_start();
         echo '<div id="fishotel-date-zone">';
+        // Posted back by every refresh, so a page drawn with the zone is known even after pickup is switched off.
+        echo '<input type="hidden" name="fishotel_date_zone" value="1">';
         if ( $state['offer'] ) {
             echo FisHotel_Pickup::choice_html( $state ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside
         } elseif ( '' !== $state['line'] ) {
@@ -690,6 +692,18 @@ trait FisHotel_WooCommerce {
     /** woocommerce_update_order_review_fragments: the zone follows the address and the chosen way. */
     public function fishotel_date_zone_fragment( $fragments ) {
         if ( ! $this->fishotel_pickup_zone_on() ) {
+            // Pickup was switched off (or the theme rolled back) while this checkout was open with the zone on it:
+            // put today's field in the zone's place, so no stale "Local pickup" choice stays on the page. A page
+            // drawn without the zone posts no marker and gets nothing added, exactly as before.
+            $vars = [];
+            if ( isset( $_POST['post_data'] ) && is_string( $_POST['post_data'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checked the refresh's nonce
+                parse_str( wp_unslash( $_POST['post_data'] ), $vars ); // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared below
+            }
+            if ( is_array( $fragments ) && isset( $vars['fishotel_date_zone'] ) && '1' === (string) $vars['fishotel_date_zone'] && function_exists( 'WC' ) && WC()->cart && WC()->cart->needs_shipping() ) {
+                ob_start();
+                $this->fishotel_shipping_date_field_today( method_exists( WC(), 'checkout' ) ? WC()->checkout() : null );
+                $fragments['#fishotel-date-zone'] = (string) ob_get_clean();
+            }
             return $fragments;
         }
         $fragments = is_array( $fragments ) ? $fragments : [];
@@ -754,7 +768,7 @@ trait FisHotel_WooCommerce {
     public function fishotel_shipping_date_validate() {
         // Local pickup (10.39): at this hook the address and rates of this request are not
         // calculated yet, so a posted pickup is left to the second validator.
-        if ( class_exists( 'FisHotel_Pickup' ) && FisHotel_Pickup::enabled() && FisHotel_Pickup::posted_is_pickup( $_POST ) ) return; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checked the checkout nonce
+        if ( class_exists( 'FisHotel_Pickup' ) && ( FisHotel_Pickup::enabled() || FisHotel_Pickup::posted_is_ours( $_POST ) ) && FisHotel_Pickup::posted_is_pickup( $_POST ) ) return; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checked the checkout nonce
         if ( ! $this->fishotel_cart_contains_fish() ) return;
 
         $date = sanitize_text_field( $_POST['fishotel_shipping_date'] ?? '' );
@@ -781,7 +795,8 @@ trait FisHotel_WooCommerce {
         // Local pickup (10.39): the session's chosen method is the truth after WooCommerce
         // recalculated. A pickup that is no longer on offer was silently swapped for
         // shipping by WooCommerce: say so, reload, save nothing.
-        if ( class_exists( 'FisHotel_Pickup' ) && FisHotel_Pickup::enabled() ) {
+        // Also when pickup was switched off under an open checkout that still posts our own rate id.
+        if ( class_exists( 'FisHotel_Pickup' ) && ( FisHotel_Pickup::enabled() || FisHotel_Pickup::posted_is_ours( $_POST ) ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
             $posted = FisHotel_Pickup::posted_is_pickup( $_POST ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
             $chosen = FisHotel_Pickup::chosen_is_pickup();
             if ( $posted && ! $chosen ) {

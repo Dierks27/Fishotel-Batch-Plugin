@@ -75,6 +75,20 @@ $_POST = [ 'shipping_method' => [ 'flat_rate:1' ], 'fishotel_shipping_date' => '
 $host->fishotel_shipping_date_validate();
 same( 'the same sentence is not listed twice', [], errors_of( $host ) );
 
+section( 'Switched off while a pickup checkout was open (integration walk, row 21)' );
+// The page still posts our own rate id, which only a page drawn with pickup on can post; WooCommerce has swapped it
+// for the shipping rate. Without this, a valid delivery weekday would place the order as shipped at the shipping price.
+world( [ 'options' => [ 'fishotel_pickup_enabled' => '0' ], 'chosen' => 'flat_rate:1' ] );
+$_POST = [ 'shipping_method' => [ 'local_pickup:fishotel' ], 'fishotel_shipping_date' => '2026-12-03' ];
+$host->fishotel_shipping_date_validate();
+same( 'first validator: silent (the second decides)', [], $GLOBALS['fh_t']['notices'] );
+same( 'second validator: the one error', [ 'shipping_method' => [ FisHotel_Pickup::NOT_AVAILABLE ] ], errors_of( $host ) );
+same( '... and the page reloads', true, WC()->session->get( 'reload_checkout' ) );
+world( [ 'options' => [ 'fishotel_pickup_enabled' => '0' ], 'zone_rates' => [ 'local_pickup:3' => 'local_pickup' ], 'chosen' => 'local_pickup:3' ] );
+$_POST = [ 'shipping_method' => [ 'local_pickup:3' ], 'fishotel_shipping_date' => '2026-12-03' ];
+same( 'switched off all along: the zone\'s own pickup row is judged as today', [], errors_of( $host ) );
+same( '... no reload', null, WC()->session->get( 'reload_checkout' ) );
+
 section( 'Saving: each way writes its own keys and deletes the other\'s' );
 world();
 $o = new WC_Order( 801, 'pending', [ '_fishotel_shipping_date' => '2026-12-03' ] );

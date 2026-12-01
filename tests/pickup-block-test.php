@@ -103,9 +103,9 @@ check( 'pickup: a pickup date is asked, fish or not', false !== strpos( field( $
 section( 'Not offered' );
 world( [ 'state' => 'IL' ] );
 $h = field( $host );
-same( 'Illinois fish cart: today\'s markup inside the wrapper', '<div id="fishotel-date-zone">' . todays_field() . '</div>', $h );
+same( 'Illinois fish cart: today\'s markup inside the wrapper', '<div id="fishotel-date-zone"><input type="hidden" name="fishotel_date_zone" value="1">' . todays_field() . '</div>', $h );
 world( [ 'state' => 'IL', 'cart' => [ 20 ] ] );
-same( 'Illinois dry goods: an empty wrapper (there for the refresh)', '<div id="fishotel-date-zone"></div>', field( $host ) );
+same( 'Illinois dry goods: an empty wrapper (there for the refresh)', '<div id="fishotel-date-zone"><input type="hidden" name="fishotel_date_zone" value="1"></div>', field( $host ) );
 world( [ 'cart' => [ 10, 30 ] ] );
 $h = field( $host );
 check( 'supplier medication: the line, no choice', false !== strpos( $h, 'Local pickup isn&#039;t available while Test Remedy is in the cart' ) && false === strpos( $h, 'fh-pickup-choice' ) );
@@ -134,6 +134,29 @@ foreach ( $private as $p ) {
 }
 world( [ 'options' => [ 'fishotel_pickup_enabled' => '0' ] ] );
 same( 'switched off: no fragment added', [ 'x' => 'y' ], $host->fishotel_date_zone_fragment( [ 'x' => 'y' ] ) );
+
+section( 'Switched off while a checkout with the zone is open (integration walk, row 21)' );
+// The walk: a customer had chosen Local pickup; the owner switched pickup off; on the next refresh the total went
+// back to shipping but the old zone stayed on the page, still showing "Local pickup — free" ticked.
+world( [ 'chosen' => 'local_pickup:fishotel' ] );
+check( 'the zone carries a marker the refresh posts back', false !== strpos( field( $host ), '<input type="hidden" name="fishotel_date_zone" value="1">' ) );
+world( [ 'options' => [ 'fishotel_pickup_enabled' => '0' ] ] );
+$_POST = [ 'post_data' => 'billing_state=MN&shipping_method%5B0%5D=local_pickup%3Afishotel&fishotel_date_zone=1&fishotel_shipping_date=2026-12-04' ];
+$frag  = $host->fishotel_date_zone_fragment( [ 'x' => 'y' ] );
+same( 'a page drawn with the zone gets today\'s field in its place', todays_field(), $frag['#fishotel-date-zone'] ?? null );
+check( '... and WooCommerce\'s own fragments are kept', 'y' === ( $frag['x'] ?? '' ) );
+$posted = $_POST;
+world( [ 'options' => [ 'fishotel_pickup_enabled' => '0' ], 'cart' => [ 20 ] ] );
+$_POST = $posted; // world() empties $_POST
+$frag = $host->fishotel_date_zone_fragment( [] );
+same( 'no fish: the zone is removed (today prints nothing)', '', $frag['#fishotel-date-zone'] ?? null );
+world( [ 'theme_ready' => false ] );
+$_POST = $posted;
+$frag = $host->fishotel_date_zone_fragment( [] );
+same( 'theme rolled back under an open checkout: today\'s field too', todays_field(), $frag['#fishotel-date-zone'] ?? null );
+$_POST = [ 'post_data' => 'billing_state=MN&fishotel_shipping_date=2026-12-03' ];
+world( [ 'options' => [ 'fishotel_pickup_enabled' => '0' ] ] );
+same( 'a page drawn without the zone (switched off all along): no fragment, as today', [ 'x' => 'y' ], $host->fishotel_date_zone_fragment( [ 'x' => 'y' ] ) );
 $_POST = [];
 
 finish();

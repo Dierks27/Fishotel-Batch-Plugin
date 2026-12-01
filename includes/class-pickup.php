@@ -495,6 +495,13 @@ class FisHotel_Pickup {
     }
 
     /** The posted shipping_method[0] is a pickup id. */
+    /** The posted shipping_method[0] is exactly Batch's own pickup rate: only a page drawn with pickup on posts it. */
+    public static function posted_is_ours( array $post ) {
+        $m = isset( $post['shipping_method'] ) ? $post['shipping_method'] : null;
+        $v = is_array( $m ) ? ( $m[0] ?? '' ) : $m;
+        return is_string( $v ) && self::RATE_ID === $v;
+    }
+
     public static function posted_is_pickup( array $post ) {
         $m = $post['shipping_method'] ?? null;
         $v = is_array( $m ) ? ( $m[0] ?? '' ) : $m;
