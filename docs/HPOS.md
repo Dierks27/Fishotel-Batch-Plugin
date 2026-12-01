@@ -92,6 +92,16 @@ There is no direct `wp_postmeta` SQL on orders anywhere in the plugin.
 | `includes/class-helpers.php` | 47 | fish_request | — | unchanged |
 | `includes/class-casino.php`, `includes/class-arcade.php` | 81–139, 419, 1072–1103, 2219–2319, 2383–2447, 2681–2700, 2943–3079, 3117–3519 | fishotel_sticker posts, `usermeta` SQL | `_sticker_*`, `_fishotel_casino_*`, `_fishotel_*` user keys | unchanged |
 
+### (c) Local pickup order meta (10.39) — written through the order object only
+
+| Key | Written by | Read by |
+|-----|------------|---------|
+| `_fishotel_pickup` = `'1'` | checkout save (`fishotel_shipping_date_create_order`, fallback writer), first safety net, order-screen tick box, one-time tidy — all `$order->update_meta_data()` + one save | `FisHotel_Pickup::is_pickup()` / `handles()`; the theme and Misc copy the read rule |
+| `_fishotel_pickup_date` (YYYY-MM-DD) | the same writers | `FisHotel_Pickup::date()`; the Local pickups list queries by the marker through `FisHotel_Order_Meta::query()` |
+| `_fishotel_pickup_printed` (site time) | `FisHotel_Ship_Day_Paperwork::mark_pickups_printed()` via `FisHotel_Order_Meta::update()` | the Local pickups list and its paperwork plan |
+
+A pickup never carries `_fishotel_shipping_date`; every writer deletes the other way's keys.
+
 ## 2. `FisHotel_Order_Meta` (`includes/class-order-meta.php`)
 
 Standalone static class, loaded right after `class-delivery-rules.php`.

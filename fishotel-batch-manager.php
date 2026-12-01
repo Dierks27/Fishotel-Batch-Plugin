@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.38 - Dates read month-day-year (11-27-26) in wp-admin and order notes: the Blocked Dates row just added, delivery-date order notes, the Deposits table, Supplier Stock "Last fetched"; every date is picked from a calendar; a year typed as "26" is 2026; every pending Blocked Date is saved; stored dates are unchanged
- * Version:           10.38
+ * Description:       v10.39 - Local pickup for MN, WI, SD, ND and IA (off until ticked on Batch HQ → Delivery; Monday to Friday, hours typed once; needs theme 1.33.0); the invoice prints from Ship Day's Local pickups list; UPS holidays (and, for delivery, the day after a UPS no-pickup day) are closed by rule every year — one tick box turns that off
+ * Version:           10.39
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
  */
@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'FISHOTEL_VERSION', '10.38' );
+define( 'FISHOTEL_VERSION', '10.39' );
 define( 'FISHOTEL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FISHOTEL_PLUGIN_FILE', __FILE__ );
 
