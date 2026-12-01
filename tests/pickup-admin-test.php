@@ -39,12 +39,12 @@ $o = new WC_Order( 1001, 'processing', [ '_fishotel_shipping_date' => '2026-12-0
 $o->ship_lines     = [ new FH_T_Ship_Line( 'flat_rate', 'UPS Next Day Air', 59.99 ) ];
 $o->shipping_total = 59.99;
 $h = $box( $o );
-check( 'the box shows the tick box, unticked', false !== strpos( $h, 'name="fishotel_pickup_admin" value="1">' ) && false !== strpos( $h, 'Local pickup — the customer collects' ) );
+check( 'the box shows the tick box, unticked', false !== strpos( $h, 'name="fishotel_pickup_admin" value="1" style="width:auto;margin:0;">' ) && false !== strpos( $h, 'Local pickup — the customer collects' ) );
 $save( $o, '2026-12-04', true );
 same( 'marker and pickup day written; delivery date and its weather action deleted', [ '_fishotel_pickup' => '1', '_fishotel_pickup_date' => '2026-12-04' ], $o->meta );
 check( 'a note says so', false !== strpos( implode( ' ', $o->notes ), 'local pickup' ) );
 $h = $box( $o );
-check( 'now ticked', false !== strpos( $h, 'name="fishotel_pickup_admin" value="1" checked' ) );
+check( 'now ticked', false !== strpos( $h, 'name="fishotel_pickup_admin" value="1" style="width:auto;margin:0;" checked' ) );
 check( 'the date box reads Pickup Date with the pickup day', false !== strpos( $h, 'FisHotel Pickup Date:' ) && false !== strpos( $h, 'value="2026-12-04"' ) );
 check( 'shipping already charged is pointed out', false !== strpos( $h, 'Shipping charged: $59.99 — refund it if you are not charging for it.' ) );
 check( 'no delivery capacity line on a pickup', false === strpos( $h, 'deliveries booked' ) );
@@ -103,7 +103,7 @@ same( 'ticked with no day: the marker only (it shows under "No day chosen")', [ 
 fh_t_world();
 $o = new WC_Order( 1010, 'processing' );
 $o->ship_lines = [ new FH_T_Ship_Line( 'local_pickup', 'Local pickup' ) ];
-check( 'a Local pickup line added by hand: the box opens ticked', false !== strpos( $box( $o ), 'value="1" checked' ) );
+check( 'a Local pickup line added by hand: the box opens ticked', false !== strpos( $box( $o ), 'value="1" style="width:auto;margin:0;" checked' ) );
 $save( $o, '2026-12-04', true );
 same( '... and the save sets the marker', [ '_fishotel_pickup' => '1', '_fishotel_pickup_date' => '2026-12-04' ], $o->meta );
 

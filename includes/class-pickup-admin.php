@@ -181,7 +181,7 @@ class FisHotel_Pickup_Admin {
         $on    = FisHotel_Pickup::handles( $order );
         $ready = FisHotel_Pickup::theme_ready();
         $h     = '<input type="hidden" name="fishotel_pickup_admin_present" value="1">';
-        $h    .= '<br><label style="display:inline-flex;align-items:center;gap:6px;margin-top:6px;"><input type="checkbox" name="fishotel_pickup_admin" value="1"' . ( $on ? ' checked' : '' ) . ( $ready ? '' : ' disabled' ) . '> <strong>Local pickup — the customer collects</strong></label>';
+        $h    .= '<br><label style="display:inline-flex;align-items:center;gap:6px;margin-top:6px;"><input type="checkbox" name="fishotel_pickup_admin" value="1" style="width:auto;margin:0;"' . ( $on ? ' checked' : '' ) . ( $ready ? '' : ' disabled' ) . '> <strong>Local pickup — the customer collects</strong></label>';
         if ( ! $ready ) {
             $h .= '<br><span style="color:#999;font-size:12px;">(waiting for theme 1.33.0)</span>';
             if ( $on ) {
@@ -503,7 +503,7 @@ class FisHotel_Pickup_Admin {
             }
             $any = true;
             $h  .= '<h3 style="color:' . $t[1] . ';margin:14px 0 4px;font-size:.95em;">' . esc_html( $t[0] ) . ' (' . count( $g[ $k ] ) . ')</h3>';
-            $h  .= '<table style="width:100%;border-collapse:collapse;font-size:13px;color:#ddd;"><tbody>';
+            $h  .= '<table style="width:100%;border-collapse:collapse;font-size:13px;color:#ddd;table-layout:fixed;"><colgroup><col style="width:11%"><col style="width:9%"><col style="width:18%"><col style="width:34%"><col style="width:28%"></colgroup><tbody>';
             foreach ( $g[ $k ] as $o ) {
                 $h .= self::row_html( $o, $today, $k );
             }
