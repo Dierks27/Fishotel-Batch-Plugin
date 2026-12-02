@@ -269,6 +269,14 @@ same( 'a day-after line', 'Sat Dec 26 — the day after Christmas Day: UPS does 
 same( 'a day-after line closes delivery only', 'delivery', $by['2026-12-26']['closes'] );
 same( 'a blocked date closes both', 'both', $by['2026-12-12']['closes'] );
 
+// "Next 30 days" table (integration walk): a holiday row names the holiday instead of "blocked date".
+same( 'Next 30 days: a holiday is named', 'Christmas Eve', $H::table_reason( $H::settings(), $H::blocked_raw(), '2026-12-24' ) );
+same( 'Next 30 days: a day-after is named', 'the day after Christmas Day: UPS does not collect on the holiday', $H::table_reason( $H::settings(), $H::blocked_raw(), '2026-12-26' ) );
+same( 'Next 30 days: the owner\'s own date keeps "blocked date"', '', $H::table_reason( $H::settings(), $H::blocked_raw(), '2026-12-12' ) );
+same( 'Next 30 days: a date both blocked by hand and a holiday keeps "blocked date"', '', $H::table_reason( $H::settings(), $H::blocked_raw(), '2026-12-25' ) );
+same( 'Next 30 days: an ordinary day has no reason', '', $H::table_reason( $H::settings(), $H::blocked_raw(), '2026-12-15' ) );
+same( 'Next 30 days: master switch off, no holiday reason', '', $H::table_reason( array_merge( $H::settings(), [ 'enabled' => false ] ), $H::blocked_raw(), '2026-12-24' ) );
+
 section( 'Orders already placed for a closed day are listed, not touched' );
 $set( [ 'fishotel_shipping_max_ahead' => 40 ] );
 $o1 = new WC_Order( 7001, 'processing', [ '_fishotel_shipping_date' => '2026-12-24' ] );

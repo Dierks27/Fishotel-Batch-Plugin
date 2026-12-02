@@ -489,6 +489,12 @@ trait FisHotel_Admin {
                     <tbody>
                     <?php foreach ( $preview as $row ) :
                         $meta  = $status_label[ $row['code'] ] ?? [ 'Closed', '#888' ];
+                        if ( FisHotel_Delivery_Rules::CODE_BLACKLISTED === $row['code'] && class_exists( 'FisHotel_Holidays' ) ) {
+                            $why = FisHotel_Holidays::table_reason( FisHotel_Holidays::settings(), FisHotel_Holidays::blocked_raw(), $row['date'] );
+                            if ( '' !== $why ) {
+                                $meta[0] = 'Closed — ' . $why; // a holiday, not one of the owner's own blocked dates
+                            }
+                        }
                         $cap   = $row['capacity'] > 0 ? (string) $row['capacity'] : '∞';
                         $over  = $row['capacity'] > 0 && $row['booked'] > $row['capacity'];
                         $dim   = $row['open'] ? '' : 'opacity:.75;';

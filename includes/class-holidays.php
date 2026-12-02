@@ -463,6 +463,19 @@ class FisHotel_Holidays {
     }
 
     /**
+     * The words for one delivery date in the Delivery page's "Next 30 days" table: the holiday
+     * (or "the day after …") that closes it, or '' when the owner blocked it by hand (the table
+     * keeps "blocked date") or nothing here closes it.
+     */
+    public static function table_reason( array $settings, array $blocked_raw, $ymd ) {
+        if ( ! self::is_ymd( $ymd ) || in_array( $ymd, self::merge( $blocked_raw, [] ), true ) ) {
+            return '';
+        }
+        $map = self::closed_map( $settings, $ymd, $ymd, 'delivery' );
+        return isset( $map[ $ymd ] ) ? (string) $map[ $ymd ]['reason'] : '';
+    }
+
+    /**
      * Open orders (Processing, On hold) already placed for a day a holiday
      * closes, in the window. Listed only; nothing is written.
      *
