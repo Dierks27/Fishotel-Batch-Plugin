@@ -475,15 +475,16 @@ fh_product( 114, [ '_regular_price' => 'abc', '_price' => '', '_stock_status' =>
 fh_product( 115, [ '_price' => '0', '_stock_status' => 'instock' ], 'Draft Test Tang', 'product', 'draft', 0, [ 74, 'variable' ] );
 fh_product( 116, [ '_regular_price' => '0', '_price' => '0', '_stock_status' => 'instock' ], 'Draft Test Tang - 3"', 'product_variation', 'publish', 115, [] ); // its fish is a draft: not for sale
 fh_product( 117, [ '_regular_price' => ' 0.00 ', '_price' => ' 0.00 ', '_stock_status' => 'instock' ], 'Spaced Test Goby' );
+fh_product( 118, [ '_regular_price' => '40', '_sale_price' => '0', '_price' => '40', '_stock_status' => 'instock' ], 'Scheduled Sale Test Blenny' ); // a $0 sale set for later: listed before it starts
 $sqlite = FH_Test_WPDB::available();
 if ( ! $sqlite ) {
     echo "  SKIPPED the list's database part: pdo_sqlite is not installed, so its SQL was not run here\n";
 }
 $rows = $sqlite ? fh_call( $plugin, 'zero_price_fish' ) : null;
-$want = [ 'Backorder Test Fish', 'Blue Test Tang - 2-3.5"', 'Minus Test Wrasse', 'Spaced Test Goby', 'Tiny Test Chromis', 'Zero Test Goby' ];
+$want = [ 'Backorder Test Fish', 'Blue Test Tang - 2-3.5"', 'Minus Test Wrasse', 'Scheduled Sale Test Blenny', 'Spaced Test Goby', 'Tiny Test Chromis', 'Zero Test Goby' ];
 if ( is_array( $rows ) ) {
     $titles = array_map( function ( $r ) { return $r['title']; }, $rows );
-    check( 'list (SQL run): the goby, the tang size, the backorder fish, the -$5 wrasse, the $0.004 and " 0.00 " fish — sorted, nothing else', $want === $titles, json_encode( $titles ) . ' ' . $GLOBALS['wpdb']->last_error );
+    check( 'list (SQL run): the goby, the tang size, the backorder fish, the -$5 wrasse, the $0 sale set for later, the $0.004 and " 0.00 " fish — sorted, nothing else', $want === $titles, json_encode( $titles ) . ' ' . $GLOBALS['wpdb']->last_error );
     foreach ( $rows as $r ) {
         if ( 'Blue Test Tang - 2-3.5"' === $r['title'] ) {
             check( 'list: a size links to its fish (the parent product) and says Sale price $0.00', false !== strpos( $r['edit_url'], 'post=103' ) && in_array( 'Sale price $0.00', $r['zero'], true ) && ! empty( $r['variation'] ) );

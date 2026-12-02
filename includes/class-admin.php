@@ -3057,12 +3057,13 @@ trait FisHotel_Admin {
         $found = [];
         $last  = 0;
         do {
-            $batch = (array) $wpdb->get_results( $wpdb->prepare( $sql, $last, $page ) );
+            $before = $last;
+            $batch  = (array) $wpdb->get_results( $wpdb->prepare( $sql, $last, $page ) );
             foreach ( $batch as $r ) {
                 $found[] = $r;
                 $last    = max( $last, (int) $r->ID );
             }
-        } while ( count( $batch ) === $page );
+        } while ( count( $batch ) === $page && $last > $before ); // never reads the same page twice
         if ( empty( $found ) ) return [];
 
         $master_products = array_map( 'intval', (array) $wpdb->get_col(
