@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.39 - Local pickup for MN, WI, SD, ND and IA (off until ticked on Batch HQ → Delivery; Monday to Friday, hours typed once; needs theme 1.33.0); the invoice prints from Ship Day's Local pickups list; UPS holidays (and, for delivery, the day after a UPS no-pickup day) are closed by rule every year — one tick box turns that off
- * Version:           10.39
+ * Description:       v10.40 - A fish never goes on sale at $0.00 because its Master Fish has no Selling Price: an empty, 0 or not-a-number Selling Price (Master Fish screen, Import Master Prices, Create Woo Product) leaves the shop product's price as it is and says so on the screen; a real price still copies; "Fish for sale at $0.00" list on the Master Fish Library and Batch HQ
+ * Version:           10.40
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
  */
@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'FISHOTEL_VERSION', '10.39' );
+define( 'FISHOTEL_VERSION', '10.40' );
 define( 'FISHOTEL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FISHOTEL_PLUGIN_FILE', __FILE__ );
 
@@ -22,6 +22,7 @@ require_once FISHOTEL_PLUGIN_DIR . 'includes/class-order-meta.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-holidays.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-pickup.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-selling-price.php';
+require_once FISHOTEL_PLUGIN_DIR . 'includes/class-zero-price.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-ship-day.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-ship-day-today-line.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-ship-day-paperwork.php';
@@ -265,6 +266,9 @@ class FisHotel_Batch_Manager {
         add_action( 'add_meta_boxes_fish_master', [$this, 'add_batch_items_metabox'] );
         add_action( 'add_meta_boxes_fish_request', [$this, 'add_request_view_metabox'] );
         add_action( 'save_post_fish_master', [$this, 'save_fish_meta'] );
+        add_action( 'admin_notices', [$this, 'master_price_notice'] );
+        add_action( 'admin_notices', [$this, 'new_product_no_price_notice'] );
+        add_action( 'admin_notices', [$this, 'zero_price_list_notice'] );
         add_action( 'save_post_fish_request', [$this, 'save_fish_request_meta'] );
 
         add_action( 'updated_post_meta', [$this, 'sync_price_master_to_woo'], 10, 4 );

@@ -141,6 +141,7 @@ class FH_Test_Product {
 function wc_get_product( $id ) { return 'product' === get_post_type( $id ) ? new FH_Test_Product( $id ) : false; }
 
 require_once dirname( __DIR__ ) . '/includes/class-selling-price.php';
+require_once dirname( __DIR__ ) . '/includes/class-zero-price.php'; // 10.40: the Master Fish → product sync asks it
 require_once dirname( __DIR__ ) . '/includes/class-woocommerce.php';
 
 class FH_Test_Batch {

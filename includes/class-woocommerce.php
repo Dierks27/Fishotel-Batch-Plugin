@@ -1294,6 +1294,9 @@ trait FisHotel_WooCommerce {
 
     public function sync_price_master_to_woo( $meta_id, $post_id, $meta_key, $meta_value ) {
         if ( $this->is_syncing || $meta_key !== '_selling_price' || get_post_type( $post_id ) !== 'fish_master' ) return;
+        // 10.40: only a Selling Price above 0 becomes the shop price. A blank, 0 or junk value
+        // (10.39 stored 0 for an empty box) leaves the product's price as it is — never $0.00.
+        if ( ! FisHotel_Zero_Price::is_shop_price( $meta_value ) ) return;
         $woo_id = get_post_meta( $post_id, '_wc_product_id', true );
         if ( $woo_id ) {
             $this->is_syncing = true;

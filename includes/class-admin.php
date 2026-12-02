@@ -602,24 +602,7 @@ trait FisHotel_Admin {
                 : '<div class="notice notice-info is-dismissible"><p>GitHub version: <strong>' . esc_html( $v ) . '</strong> — Installed: <strong>' . FISHOTEL_VERSION . '</strong></p></div>';
         }
 
-        $price_import_result = get_transient( 'fishotel_price_import_result_' . get_current_user_id() );
-        if ( $price_import_result ) {
-            delete_transient( 'fishotel_price_import_result_' . get_current_user_id() );
-            $updated  = intval( $price_import_result['updated'] );
-            $notfound = $price_import_result['not_found'];
-            echo '<div class="notice notice-info is-dismissible" style="padding:16px 20px;">';
-            echo '<p style="font-size:15px;margin:0 0 6px;"><strong>Import Master Prices — Results</strong></p>';
-            echo '<p style="margin:4px 0;"><strong>' . $updated . '</strong> fish price' . ( $updated !== 1 ? 's' : '' ) . ' updated</p>';
-            echo '<p style="margin:4px 0;"><strong>' . count( $notfound ) . '</strong> scientific name' . ( count( $notfound ) !== 1 ? 's' : '' ) . ' not found in Master Library</p>';
-            if ( ! empty( $notfound ) ) {
-                echo '<ul style="margin:10px 0 0 20px;color:#c00;">';
-                foreach ( $notfound as $name ) {
-                    echo '<li>' . esc_html( $name ) . '</li>';
-                }
-                echo '</ul>';
-            }
-            echo '</div>';
-        }
+        echo $this->price_import_result_html(); // escaped inside
 
         $batches_str = get_option( 'fishotel_batches', '' );
         $batches_array = array_filter( array_map( 'trim', explode( "\n", $batches_str ) ) );
@@ -2684,35 +2667,76 @@ trait FisHotel_Admin {
             }
         }
 
-        $updated   = 0;
-        $not_found = [];
-
-        foreach ( array_slice( $rows, 1 ) as $row ) {
-            $sci_name = isset( $row[ $sci_col ] ) ? trim( $row[ $sci_col ] ) : '';
-            $price    = isset( $row[ $price_col ] ) ? $row[ $price_col ] : '';
-
-            if ( $sci_name === '' ) {
-                continue;
-            }
-
-            $key = strtolower( $sci_name );
-
-            if ( isset( $sci_to_id[ $key ] ) ) {
-                update_post_meta( $sci_to_id[ $key ], '_selling_price', floatval( $price ) );
-                $updated++;
-            } else {
-                $not_found[] = $sci_name;
-            }
-        }
-
         set_transient(
             'fishotel_price_import_result_' . get_current_user_id(),
-            [ 'updated' => $updated, 'not_found' => $not_found ],
+            $this->apply_price_import( array_slice( $rows, 1 ), $sci_col, $price_col, $sci_to_id ),
             60
         );
 
         wp_redirect( admin_url( 'admin.php?page=fishotel-batch-settings' ) );
         exit;
+    }
+
+    /**
+     * The rows of "Import Master Prices" (after the header). A PRICE cell with no price above 0
+     * (blank, 0, not a number) is skipped and named — until 10.39 it stored 0, which the sync
+     * copied into the shop product's price.
+     *
+     * @return array ['updated' => int, 'not_found' => string[], 'skipped' => string[]]
+     */
+    public function apply_price_import( array $rows, $sci_col, $price_col, array $sci_to_id ) {
+        $updated   = 0;
+        $not_found = [];
+        $skipped   = [];
+        foreach ( $rows as $row ) {
+            $sci_name = isset( $row[ $sci_col ] ) ? trim( (string) $row[ $sci_col ] ) : '';
+            if ( $sci_name === '' ) {
+                continue;
+            }
+            $key = strtolower( $sci_name );
+            if ( ! isset( $sci_to_id[ $key ] ) ) {
+                $not_found[] = $sci_name;
+                continue;
+            }
+            $price = FisHotel_Zero_Price::import_price( $row[ $price_col ] ?? null );
+            if ( null === $price ) {
+                $skipped[] = $sci_name;
+                continue;
+            }
+            update_post_meta( $sci_to_id[ $key ], '_selling_price', $price );
+            $updated++;
+        }
+        return [ 'updated' => $updated, 'not_found' => $not_found, 'skipped' => $skipped ];
+    }
+
+    /** The "Import Master Prices — Results" box (shown once after an import). */
+    public function price_import_result_html() {
+        $result = get_transient( 'fishotel_price_import_result_' . get_current_user_id() );
+        if ( ! is_array( $result ) ) return '';
+        delete_transient( 'fishotel_price_import_result_' . get_current_user_id() );
+        $updated  = intval( $result['updated'] ?? 0 );
+        $notfound = (array) ( $result['not_found'] ?? [] );
+        $skipped  = (array) ( $result['skipped'] ?? [] );
+        $h  = '<div class="notice notice-info is-dismissible" style="padding:16px 20px;">';
+        $h .= '<p style="font-size:15px;margin:0 0 6px;"><strong>Import Master Prices — Results</strong></p>';
+        $h .= '<p style="margin:4px 0;"><strong>' . $updated . '</strong> fish price' . ( $updated !== 1 ? 's' : '' ) . ' updated</p>';
+        $h .= '<p style="margin:4px 0;"><strong>' . count( $notfound ) . '</strong> scientific name' . ( count( $notfound ) !== 1 ? 's' : '' ) . ' not found in Master Library</p>';
+        if ( ! empty( $notfound ) ) {
+            $h .= '<ul style="margin:10px 0 0 20px;color:#c00;">';
+            foreach ( $notfound as $name ) {
+                $h .= '<li>' . esc_html( $name ) . '</li>';
+            }
+            $h .= '</ul>';
+        }
+        if ( ! empty( $skipped ) ) {
+            $h .= '<p style="margin:10px 0 4px;">' . esc_html( FisHotel_Zero_Price::import_skipped_line( count( $skipped ) ) ) . '</p>';
+            $h .= '<ul style="margin:4px 0 0 20px;color:#b32d2e;">';
+            foreach ( $skipped as $name ) {
+                $h .= '<li>' . esc_html( $name ) . '</li>';
+            }
+            $h .= '</ul>';
+        }
+        return $h . '</div>';
     }
 
     public function process_mapping() {
@@ -2908,7 +2932,12 @@ trait FisHotel_Admin {
         ?>
         <table class="form-table">
             <tr><th><label>Scientific Name</label></th><td><input type="text" name="scientific_name" value="<?php echo esc_attr( get_post_meta( $post->ID, '_scientific_name', true ) ); ?>" style="width:100%;"></td></tr>
-            <tr><th><label>Selling Price</label></th><td><input type="number" step="0.01" name="selling_price" value="<?php echo esc_attr( get_post_meta( $post->ID, '_selling_price', true ) ); ?>" style="width:120px;"> USD</td></tr>
+            <?php
+            // 10.40: a stored 0 (what 10.39 saved for an empty box) shows as an empty box, with the hint.
+            $selling = get_post_meta( $post->ID, '_selling_price', true );
+            $priced  = FisHotel_Zero_Price::is_shop_price( $selling );
+            ?>
+            <tr><th><label>Selling Price</label></th><td><input type="number" step="0.01" min="0" name="selling_price" value="<?php echo esc_attr( $priced ? $selling : '' ); ?>" style="width:120px;"> USD<?php if ( ! $priced ) : ?><p class="description fishotel-no-selling-price" style="color:#b32d2e;"><?php echo esc_html( FisHotel_Zero_Price::box_hint() ); ?></p><?php endif; ?></td></tr>
             <tr><th><label>Linked WooCommerce Product ID</label></th><td><input type="text" name="wc_product_id" value="<?php echo esc_attr( $woo_id ); ?>" style="width:120px;" readonly><?php echo $view_link; ?></td></tr>
         </table>
         <?php
@@ -2946,8 +2975,124 @@ trait FisHotel_Admin {
         if ( ! isset( $_POST['fish_meta_nonce'] ) || ! wp_verify_nonce( $_POST['fish_meta_nonce'], 'fish_meta_nonce' ) ) return;
         if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) return;
         update_post_meta( $post_id, '_scientific_name', sanitize_text_field( $_POST['scientific_name'] ?? '' ) );
-        update_post_meta( $post_id, '_selling_price', floatval( $_POST['selling_price'] ?? 0 ) );
         update_post_meta( $post_id, '_wc_product_id', intval( $_POST['wc_product_id'] ?? 0 ) );
+
+        // 10.40: only a Selling Price above 0 is stored (and copied to the shop product by
+        // sync_price_master_to_woo, as before). Until 10.39 an empty box stored 0 and the sync
+        // copied that 0 into the product's Regular price: the fish sold for $0.00.
+        $box = FisHotel_Zero_Price::master_box( wp_unslash( $_POST ) );
+        if ( 'write' === $box['action'] ) {
+            update_post_meta( $post_id, '_selling_price', $box['value'] );
+        } elseif ( 'none' === $box['action'] ) {
+            delete_post_meta( $post_id, '_selling_price' ); // never 0; the shop product keeps its price
+            $woo_id  = (int) get_post_meta( $post_id, '_wc_product_id', true );
+            $product = $woo_id > 0 && function_exists( 'wc_get_product' ) ? wc_get_product( $woo_id ) : false;
+            set_transient( 'fishotel_master_price_notice_' . get_current_user_id(), [
+                'master' => (int) $post_id,
+                'text'   => FisHotel_Zero_Price::after_save_notice(
+                    get_the_title( $post_id ),
+                    $product ? $product->get_name() : null,
+                    $product ? (string) $product->get_price() : ''
+                ),
+            ], 300 );
+        }
+    }
+
+    /**
+     * admin_notices — the Master Fish screen after a save with no Selling Price above 0:
+     * what happened to the shop product, in one sentence (10.40). Shown once.
+     */
+    public function master_price_notice() {
+        $screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+        if ( ! $screen || 'post' !== $screen->base || 'fish_master' !== $screen->post_type ) return;
+        $key    = 'fishotel_master_price_notice_' . get_current_user_id();
+        $notice = get_transient( $key );
+        if ( ! is_array( $notice ) || (int) ( $notice['master'] ?? 0 ) !== (int) ( $_GET['post'] ?? 0 ) ) return;
+        delete_transient( $key );
+        echo '<div class="notice notice-warning fishotel-no-selling-price"><p><strong>No Selling Price yet.</strong> ' . esc_html( $notice['text'] ) . '</p></div>';
+    }
+
+    /**
+     * admin_notices — a product made by "Create Woo Product" from a Master Fish with no
+     * Selling Price: it has no price (so WooCommerce cannot sell it), and this says so (10.40).
+     */
+    public function new_product_no_price_notice() {
+        $screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+        if ( ! $screen || 'post' !== $screen->base || 'product' !== $screen->post_type || empty( $_GET['fishotel_no_price'] ) ) return;
+        echo '<div class="notice notice-warning"><p>' . esc_html( FisHotel_Zero_Price::new_product_notice() ) . '</p></div>';
+    }
+
+    /**
+     * "Fish for sale at $0.00" (10.40): published products and sizes (variations), in stock or
+     * on backorder, whose Regular price, Sale price or price is stored as 0 and that are fish —
+     * a Master Fish's product, or in Quarantined Fish (or a category under it). Blank prices are
+     * not listed: WooCommerce cannot sell a product with no price. Read only.
+     *
+     * @return array[] ['title', 'zero' => labels, 'edit_url', 'variation' => bool]
+     */
+    public function zero_price_fish() {
+        global $wpdb;
+        $sql = "SELECT p.ID, p.post_parent, p.post_type, p.post_title,
+                    rp.meta_value AS regular, sp.meta_value AS sale, pp.meta_value AS price
+                FROM {$wpdb->posts} p
+                INNER JOIN {$wpdb->postmeta} ss ON ss.post_id = p.ID AND ss.meta_key = '_stock_status' AND ss.meta_value IN ('instock', 'onbackorder')
+                LEFT JOIN {$wpdb->postmeta} rp ON rp.post_id = p.ID AND rp.meta_key = '_regular_price'
+                LEFT JOIN {$wpdb->postmeta} sp ON sp.post_id = p.ID AND sp.meta_key = '_sale_price'
+                LEFT JOIN {$wpdb->postmeta} pp ON pp.post_id = p.ID AND pp.meta_key = '_price'
+                LEFT JOIN {$wpdb->posts} parent ON parent.ID = p.post_parent
+                WHERE p.post_status = 'publish'
+                  AND ( p.post_type = 'product' OR ( p.post_type = 'product_variation' AND parent.post_status = 'publish' ) )
+                  AND ( ( rp.meta_value REGEXP '^[[:space:]]*0*[.]?0*[[:space:]]*$' AND TRIM( rp.meta_value ) NOT IN ('', '.') )
+                     OR ( sp.meta_value REGEXP '^[[:space:]]*0*[.]?0*[[:space:]]*$' AND TRIM( sp.meta_value ) NOT IN ('', '.') )
+                     OR ( pp.meta_value REGEXP '^[[:space:]]*0*[.]?0*[[:space:]]*$' AND TRIM( pp.meta_value ) NOT IN ('', '.') ) )
+                ORDER BY p.post_title
+                LIMIT 200";
+        $found = $wpdb->get_results( $sql );
+        if ( empty( $found ) ) return [];
+
+        $master_products = array_map( 'intval', (array) $wpdb->get_col(
+            "SELECT meta_value FROM {$wpdb->postmeta} WHERE meta_key = '_wc_product_id' AND meta_value <> '' AND meta_value <> '0'"
+        ) );
+        $qt_terms = [];
+        $qt = function_exists( 'get_term_by' ) ? get_term_by( 'slug', 'quarantined-fish', 'product_cat' ) : false;
+        if ( $qt ) {
+            $qt_terms   = array_map( 'intval', (array) get_term_children( (int) $qt->term_id, 'product_cat' ) );
+            $qt_terms[] = (int) $qt->term_id;
+        }
+
+        $rows = [];
+        foreach ( $found as $r ) {
+            $is_variation = 'product_variation' === $r->post_type;
+            $owner        = $is_variation ? (int) $r->post_parent : (int) $r->ID;
+            $is_fish      = (int) get_post_meta( $owner, '_linked_fish_master', true ) > 0
+                || in_array( $owner, $master_products, true )
+                || ( $qt_terms && has_term( $qt_terms, 'product_cat', $owner ) );
+            if ( ! $is_fish ) continue;
+            $zero = FisHotel_Zero_Price::zero_fields( [ 'regular' => $r->regular, 'sale' => $r->sale, 'price' => $r->price ] );
+            if ( ! $zero ) continue;
+            $rows[] = [
+                'title'     => (string) $r->post_title,
+                'zero'      => $zero,
+                'edit_url'  => (string) get_edit_post_link( $owner, 'raw' ),
+                'variation' => $is_variation,
+            ];
+        }
+        return $rows;
+    }
+
+    /**
+     * admin_notices — "Fish for sale at $0.00" on the Master Fish Library (always, "None." when
+     * empty), on a Master Fish's screen and on Batch HQ (only when there is one to fix).
+     */
+    public function zero_price_list_notice() {
+        if ( ! current_user_can( 'manage_options' ) ) return;
+        $screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+        if ( ! $screen ) return;
+        $library = 'edit' === $screen->base && 'fish_master' === $screen->post_type;
+        $master  = 'post' === $screen->base && 'fish_master' === $screen->post_type;
+        $hq      = 'toplevel_page_fishotel-batch-hq' === $screen->id;
+        if ( ! $library && ! $master && ! $hq ) return;
+        echo FisHotel_Zero_Price::list_html( $this->zero_price_fish(), $library ); // escaped inside list_html()
     }
 
     public function master_columns( $columns ) {
@@ -3319,22 +3464,42 @@ trait FisHotel_Admin {
         $master_id = intval( $_GET['master_id'] );
         $master = get_post( $master_id );
         if ( ! $master || $master->post_type !== 'fish_master' ) wp_die( 'Invalid Master.' );
-        $common_name = $master->post_title;
-        $sci_name = get_post_meta( $master_id, '_scientific_name', true );
-        $price = floatval( get_post_meta( $master_id, '_selling_price', true ) );
-        $product_id = wp_insert_post( [ 'post_type' => 'product', 'post_title' => $common_name, 'post_status' => 'draft' ] );
-        if ( $product_id ) {
-            wp_set_object_terms( $product_id, 'quarantined-fish', 'product_cat' );
-            update_post_meta( $product_id, '_price', $price );
-            update_post_meta( $product_id, '_regular_price', $price );
-            update_post_meta( $product_id, '_fishotel_selling_price', $price );
-            update_post_meta( $product_id, '_linked_fish_master', $master_id );
-            update_post_meta( $product_id, '_sku', $sci_name );
-            wp_update_post( [ 'ID' => $product_id, 'post_excerpt' => $sci_name ] );
-            wp_redirect( admin_url( 'post.php?post=' . $product_id . '&action=edit' ) );
+        $made = $this->make_product_from_master( $master_id );
+        if ( $made['product_id'] ) {
+            wp_redirect( admin_url( 'post.php?post=' . $made['product_id'] . '&action=edit' . ( $made['priced'] ? '' : '&fishotel_no_price=1' ) ) );
             exit;
         }
         wp_die( 'Failed to create product.' );
+    }
+
+    /**
+     * "Create Woo Product": a draft product in Quarantined Fish linked to the Master Fish.
+     * It gets the Selling Price only when that is above 0 (10.40); otherwise it has no price at
+     * all — never 0 — so WooCommerce cannot sell it until someone types one.
+     *
+     * @return array ['product_id' => int (0 = failed), 'priced' => bool]
+     */
+    public function make_product_from_master( $master_id ) {
+        $master      = get_post( $master_id );
+        $common_name = $master ? $master->post_title : '';
+        $sci_name    = get_post_meta( $master_id, '_scientific_name', true );
+        $selling     = get_post_meta( $master_id, '_selling_price', true );
+        $priced      = FisHotel_Zero_Price::is_shop_price( $selling );
+        $product_id  = (int) wp_insert_post( [ 'post_type' => 'product', 'post_title' => $common_name, 'post_status' => 'draft' ] );
+        if ( $product_id <= 0 ) {
+            return [ 'product_id' => 0, 'priced' => false ];
+        }
+        wp_set_object_terms( $product_id, 'quarantined-fish', 'product_cat' );
+        if ( $priced ) {
+            $price = floatval( $selling );
+            update_post_meta( $product_id, '_price', $price );
+            update_post_meta( $product_id, '_regular_price', $price );
+            update_post_meta( $product_id, '_fishotel_selling_price', $price );
+        }
+        update_post_meta( $product_id, '_linked_fish_master', $master_id );
+        update_post_meta( $product_id, '_sku', $sci_name );
+        wp_update_post( [ 'ID' => $product_id, 'post_excerpt' => $sci_name ] );
+        return [ 'product_id' => $product_id, 'priced' => $priced ];
     }
 
     // =========================================================================
