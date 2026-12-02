@@ -152,6 +152,11 @@ class FisHotel_Delivery_Rules {
     private $load_counter;
     /** @var array<string,int> per-instance memo of booked counts */
     private $booked = [];
+    /** @var string 'delivery' or 'pickup' (10.39): only the sentences differ */
+    private $kind = 'delivery';
+
+    /** @var callable|null fn(): DateTimeInterface — "now" for every instance when set (tests) */
+    private static $clock = null;
 
     /** @var self|null */
     private static $shared = null;
@@ -174,6 +179,7 @@ class FisHotel_Delivery_Rules {
         $this->min_advance = $s['min_advance'];
         $this->max_ahead   = $s['max_ahead'];
         $this->max_per_day = $s['max_per_day'];
+        $this->kind        = $s['kind'];
         $this->tz          = $tz;
 
         if ( null !== $load_counter && ! is_callable( $load_counter ) ) {
@@ -215,6 +221,27 @@ class FisHotel_Delivery_Rules {
             self::$shared = self::from_options();
         }
         return self::$shared;
+    }
+
+    /**
+     * Hold "now" still for every instance (a test), or null for the real clock.
+     *
+     * @param callable|null $clock fn(): DateTimeInterface
+     */
+    public static function set_clock( $clock ) {
+        self::$clock = is_callable( $clock ) ? $clock : null;
+    }
+
+    /** "Now" in the site zone: the held clock when a test set one, else the real time. */
+    public static function clock_now() {
+        $tz = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'America/Chicago' );
+        if ( null !== self::$clock ) {
+            $now = call_user_func( self::$clock );
+            if ( $now instanceof DateTimeInterface ) {
+                return ( new DateTimeImmutable( '@' . $now->getTimestamp() ) )->setTimezone( $tz );
+            }
+        }
+        return new DateTimeImmutable( 'now', $tz );
     }
 
     /** Drop the memoised instance; the next shared() call re-reads the options. */
@@ -299,6 +326,7 @@ class FisHotel_Delivery_Rules {
             'min_advance' => max( 0, (int) ( $raw['min_advance'] ?? self::DEFAULT_MIN_ADVANCE ) ),
             'max_ahead'   => max( 1, (int) ( $raw['max_ahead']   ?? self::DEFAULT_MAX_AHEAD ) ),
             'max_per_day' => max( 0, (int) ( $raw['max_per_day'] ?? self::DEFAULT_MAX_PER_DAY ) ),
+            'kind'        => ( isset( $raw['kind'] ) && 'pickup' === $raw['kind'] ) ? 'pickup' : 'delivery',
         ];
     }
 
@@ -314,6 +342,7 @@ class FisHotel_Delivery_Rules {
             'min_advance' => $this->min_advance,
             'max_ahead'   => $this->max_ahead,
             'max_per_day' => $this->max_per_day,
+            'kind'        => $this->kind,
         ];
     }
 
@@ -337,6 +366,9 @@ class FisHotel_Delivery_Rules {
             // today() would take midnight in the string's zone (a no-op for bare strings).
             $dt = new DateTimeImmutable( $now, $this->tz );
             return $dt->setTimezone( $this->tz );
+        }
+        if ( null !== self::$clock ) {
+            return self::clock_now()->setTimezone( $this->tz );
         }
         return new DateTimeImmutable( 'now', $this->tz );
     }
@@ -414,8 +446,9 @@ class FisHotel_Delivery_Rules {
      */
     public function why_not( $ymd, $now = null, $check_capacity = true ) {
         $date = $this->parse_ymd( $ymd );
+        $pickup = 'pickup' === $this->kind;
         if ( ! $date ) {
-            return $this->reason( self::CODE_INVALID, 'That is not a valid delivery date.' );
+            return $this->reason( self::CODE_INVALID, $pickup ? 'That is not a valid pickup date.' : 'That is not a valid delivery date.' );
         }
 
         $today    = $this->today( $now );
@@ -429,7 +462,7 @@ class FisHotel_Delivery_Rules {
             return $this->reason(
                 self::CODE_TOO_SOON,
                 sprintf(
-                    'Deliveries need at least %d %s notice — the earliest date you can choose is %s.',
+                    $pickup ? 'Pickups need at least %d %s notice — the earliest pickup day you can choose is %s.' : 'Deliveries need at least %d %s notice — the earliest date you can choose is %s.',
                     $this->min_advance,
                     1 === $this->min_advance ? 'day of' : 'days of',
                     $earliest->format( self::LABEL_LONG )
@@ -441,19 +474,25 @@ class FisHotel_Delivery_Rules {
             return $this->reason(
                 self::CODE_TOO_FAR,
                 sprintf(
-                    'We schedule deliveries up to %d days ahead — the latest date you can choose is %s.',
+                    $pickup ? 'We schedule pickups up to %d days ahead — the latest day you can choose is %s.' : 'We schedule deliveries up to %d days ahead — the latest date you can choose is %s.',
                     $this->max_ahead,
                     $latest->format( self::LABEL_LONG )
                 )
             );
         }
         if ( in_array( $date->format( 'Y-m-d' ), $this->blacklist, true ) ) {
-            return $this->reason( self::CODE_BLACKLISTED, 'We are not delivering on ' . $date->format( self::LABEL_LONG ) . '.' );
+            return $this->reason( self::CODE_BLACKLISTED, ( $pickup ? 'We are closed for pickups on ' : 'We are not delivering on ' ) . $date->format( self::LABEL_LONG ) . '.' );
         }
         if ( ! $this->is_delivery_day( $date ) ) {
-            $msg = empty( $this->days )
-                ? 'No delivery days are currently enabled.'
-                : sprintf( 'We don\'t deliver on %ss — delivery days are %s.', $date->format( 'l' ), $this->day_list() );
+            if ( $pickup ) {
+                $msg = empty( $this->days )
+                    ? 'No pickup days are currently enabled.'
+                    : sprintf( 'Pickups are not possible on %ss — pickup days are %s.', $date->format( 'l' ), $this->day_list() );
+            } else {
+                $msg = empty( $this->days )
+                    ? 'No delivery days are currently enabled.'
+                    : sprintf( 'We don\'t deliver on %ss — delivery days are %s.', $date->format( 'l' ), $this->day_list() );
+            }
             return $this->reason( self::CODE_CLOSED_DAY, $msg );
         }
         if ( $check_capacity ) {

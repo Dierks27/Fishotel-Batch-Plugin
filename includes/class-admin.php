@@ -328,7 +328,9 @@ trait FisHotel_Admin {
             update_option( 'fishotel_shipping_max_ahead', max( 1, intval( $_POST['shipping_max_ahead'] ?? 30 ) ) );
             update_option( 'fishotel_shipping_max_per_day', max( 0, intval( $_POST['shipping_max_per_day'] ?? 6 ) ) );
 
-            $existing_blacklist = get_option( 'fishotel_shipping_blacklist', [] );
+            // The owner's own list as stored: the holidays are added to what readers get (10.39),
+            // never saved into it.
+            $existing_blacklist = class_exists( 'FisHotel_Holidays' ) ? FisHotel_Holidays::blocked_raw() : get_option( 'fishotel_shipping_blacklist', [] );
             // Every row marked "(pending save)" posts its own date (10.38) — before, one hidden
             // field held only the last date added. A year typed as "26" (0026) is 2026; a day
             // that does not exist, or a year the shop cannot mean, is not stored.
@@ -338,7 +340,18 @@ trait FisHotel_Admin {
             $remove_dates = array_map( 'sanitize_text_field', (array) ( $_POST['shipping_blacklist_remove'] ?? [] ) );
             $existing_blacklist = array_values( array_unique( array_diff( $existing_blacklist, $remove_dates ) ) );
             sort( $existing_blacklist );
-            update_option( 'fishotel_shipping_blacklist', $existing_blacklist );
+            if ( class_exists( 'FisHotel_Holidays' ) ) {
+                FisHotel_Holidays::save_blocked_raw( $existing_blacklist );
+                // 10.39: the Holidays and Local pickup parts of this same form. Each is written only
+                // when its hidden "present" field came with the post, so a page left open from
+                // before the update can never blank them (the old delivery-days trap).
+                FisHotel_Holidays::save_from_post( wp_unslash( $_POST ) );
+                if ( class_exists( 'FisHotel_Pickup_Admin' ) ) {
+                    FisHotel_Pickup_Admin::save_from_post( wp_unslash( $_POST ) );
+                }
+            } else {
+                update_option( 'fishotel_shipping_blacklist', $existing_blacklist );
+            }
 
             echo '<div class="notice notice-success is-dismissible"><p>Delivery settings saved!</p></div>';
         }
@@ -347,7 +360,7 @@ trait FisHotel_Admin {
         $ship_min         = intval( get_option( 'fishotel_shipping_min_advance', 1 ) );
         $ship_max         = intval( get_option( 'fishotel_shipping_max_ahead', 30 ) );
         $ship_max_per_day = intval( get_option( 'fishotel_shipping_max_per_day', 6 ) );
-        $ship_blacklist   = get_option( 'fishotel_shipping_blacklist', [] );
+        $ship_blacklist   = class_exists( 'FisHotel_Holidays' ) ? FisHotel_Holidays::blocked_raw() : get_option( 'fishotel_shipping_blacklist', [] ); // the owner's own dates (10.39)
         $all_days         = [ 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday' ];
         ?>
         <div class="wrap fishotel-admin">
@@ -422,10 +435,19 @@ trait FisHotel_Admin {
                                 <?php endif; ?>
                                 </div>
                                 <p id="fh-bl-error" role="alert" style="display:none;margin:8px 0 0;color:#ff8a8a;font-size:13px;"></p>
-                                <small style="display:block;margin-top:8px;color:#aaa;">Holidays or other days you will never deliver</small>
+                                <small style="display:block;margin-top:8px;color:#aaa;">Your own extra days you will never deliver (the UPS holidays are closed by themselves below)</small>
                             </td>
                         </tr>
                     </table>
+
+                    <?php
+                    if ( class_exists( 'FisHotel_Holidays' ) ) {
+                        echo FisHotel_Holidays::settings_html(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside
+                    }
+                    if ( class_exists( 'FisHotel_Pickup_Admin' ) ) {
+                        echo FisHotel_Pickup_Admin::settings_html(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside
+                    }
+                    ?>
 
                     <div style="margin-top:20px;">
                         <button type="submit" style="background:#2986cc;color:#fff;font-weight:700;border:none;border-radius:6px;padding:10px 28px;cursor:pointer;font-size:14px;">Save Delivery Settings</button>
@@ -467,6 +489,12 @@ trait FisHotel_Admin {
                     <tbody>
                     <?php foreach ( $preview as $row ) :
                         $meta  = $status_label[ $row['code'] ] ?? [ 'Closed', '#888' ];
+                        if ( FisHotel_Delivery_Rules::CODE_BLACKLISTED === $row['code'] && class_exists( 'FisHotel_Holidays' ) ) {
+                            $why = FisHotel_Holidays::table_reason( FisHotel_Holidays::settings(), FisHotel_Holidays::blocked_raw(), $row['date'] );
+                            if ( '' !== $why ) {
+                                $meta[0] = 'Closed — ' . $why; // a holiday, not one of the owner's own blocked dates
+                            }
+                        }
                         $cap   = $row['capacity'] > 0 ? (string) $row['capacity'] : '∞';
                         $over  = $row['capacity'] > 0 && $row['booked'] > $row['capacity'];
                         $dim   = $row['open'] ? '' : 'opacity:.75;';
@@ -5388,6 +5416,13 @@ trait FisHotel_Admin {
         <?php $this->render_invoicing_tabs( 'ship-day' ); ?>
         <?php endif; ?>
 
+<?php
+        // Local pickups (10.39): at the top, every day of the week. (The tag sits at the start of the line and
+        // the newline after it is PHP's, so with no pickups the page is byte for byte 10.38's.)
+        if ( class_exists( 'FisHotel_Pickup_Admin' ) && function_exists( 'wc_get_orders' ) ) {
+            echo FisHotel_Pickup_Admin::panel_html(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside
+        }
+?>
         <!-- ═══ Ship Day ═══ -->
         <div style="background:#1e1e1e;border:1px solid #444;border-radius:8px;padding:24px;max-width:960px;" class="fh-no-print">
             <?php $sd_today_url = function_exists( 'menu_page_url' ) ? (string) menu_page_url( 'fishotel-misc-today', false ) : ''; ?>

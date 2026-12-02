@@ -546,7 +546,10 @@ trait FisHotel_WooCommerce {
      * Checkout validation message for a posted delivery date, or '' when it is fine.
      * Both checkout validators use this so they produce (and de-duplicate) the same text.
      */
-    private function fishotel_shipping_date_problem( $date ) {
+    private function fishotel_shipping_date_problem( $date, $way = 'delivery' ) {
+        if ( 'pickup' === $way && class_exists( 'FisHotel_Pickup' ) ) {
+            return FisHotel_Pickup::date_problem( $date );
+        }
         if ( '' === $date ) {
             return 'Please select a delivery date.';
         }
@@ -643,7 +646,82 @@ trait FisHotel_WooCommerce {
         return $date;
     }
 
+    /**
+     * Local pickup (10.39): the date zone is drawn only while pickup is switched
+     * on and the theme knows pickups; otherwise the field is exactly 10.38's.
+     */
+    private function fishotel_pickup_zone_on() {
+        return class_exists( 'FisHotel_Pickup' ) && FisHotel_Pickup::enabled() && FisHotel_Pickup::theme_ready()
+            && function_exists( 'WC' ) && WC()->cart && WC()->cart->needs_shipping();
+    }
+
+    /** The delivery date inherited from an open order (for FisHotel_Pickup::decide()). */
+    public function fishotel_pickup_inherited_date() {
+        return $this->fishotel_reorder_inherited_date();
+    }
+
+    /**
+     * The checkout's date zone (10.39): <div id="fishotel-date-zone"> printed
+     * whenever the cart needs shipping, so WooCommerce can refresh it as a
+     * fragment. Inside: the Ship to me / Local pickup choice when pickup is
+     * offered (or the one line saying why not), then the pickup date field
+     * when pickup is chosen, else today's delivery field unchanged.
+     */
+    private function fishotel_date_zone_html( $checkout, $selected = null ) {
+        $state = FisHotel_Pickup::checkout_state();
+        ob_start();
+        echo '<div id="fishotel-date-zone">';
+        // Posted back by every refresh, so a page drawn with the zone is known even after pickup is switched off.
+        echo '<input type="hidden" name="fishotel_date_zone" value="1">';
+        if ( $state['offer'] ) {
+            echo FisHotel_Pickup::choice_html( $state ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside
+        } elseif ( '' !== $state['line'] ) {
+            echo '<p class="fh-pickup-unavailable" style="margin:0 0 12px;">' . esc_html( $state['line'] ) . '</p>';
+        }
+        if ( $state['pickup'] ) {
+            echo FisHotel_Pickup::chosen_html(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside
+            $value = null !== $selected ? $selected : (string) $checkout->get_value( 'fishotel_shipping_date' );
+            echo FisHotel_Pickup::date_field_html( $value ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside
+        } else {
+            $this->fishotel_shipping_date_field_today( $checkout, $selected );
+        }
+        echo '</div>';
+        return (string) ob_get_clean();
+    }
+
+    /** woocommerce_update_order_review_fragments: the zone follows the address and the chosen way. */
+    public function fishotel_date_zone_fragment( $fragments ) {
+        if ( ! $this->fishotel_pickup_zone_on() ) {
+            // Pickup was switched off (or the theme rolled back) while this checkout was open with the zone on it:
+            // put today's field in the zone's place, so no stale "Local pickup" choice stays on the page. A page
+            // drawn without the zone posts no marker and gets nothing added, exactly as before.
+            $vars = [];
+            if ( isset( $_POST['post_data'] ) && is_string( $_POST['post_data'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checked the refresh's nonce
+                parse_str( wp_unslash( $_POST['post_data'] ), $vars ); // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared below
+            }
+            if ( is_array( $fragments ) && isset( $vars['fishotel_date_zone'] ) && '1' === (string) $vars['fishotel_date_zone'] && function_exists( 'WC' ) && WC()->cart && WC()->cart->needs_shipping() ) {
+                ob_start();
+                $this->fishotel_shipping_date_field_today( method_exists( WC(), 'checkout' ) ? WC()->checkout() : null );
+                $fragments['#fishotel-date-zone'] = (string) ob_get_clean();
+            }
+            return $fragments;
+        }
+        $fragments = is_array( $fragments ) ? $fragments : [];
+        $selected  = FisHotel_Pickup::refresh_posted_date( $_POST ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checked the refresh's nonce
+        $fragments['#fishotel-date-zone'] = $this->fishotel_date_zone_html( function_exists( 'WC' ) && method_exists( WC(), 'checkout' ) ? WC()->checkout() : null, $selected );
+        return $fragments;
+    }
+
     public function fishotel_shipping_date_field( $checkout ) {
+        if ( $this->fishotel_pickup_zone_on() ) {
+            echo $this->fishotel_date_zone_html( $checkout ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside
+            return;
+        }
+        $this->fishotel_shipping_date_field_today( $checkout );
+    }
+
+    /** The delivery-date field exactly as 10.38 printed it. $selected (a refresh) overrides the form's value. */
+    private function fishotel_shipping_date_field_today( $checkout, $selected = null ) {
         if ( ! $this->fishotel_cart_contains_fish() ) return;
 
         // ── Re-order lock (Piece 1): inherit the open order's date, read-only. ──
@@ -683,11 +761,14 @@ trait FisHotel_WooCommerce {
             'label'    => 'Select Delivery Day',
             'required' => true,
             'options'  => array_merge( [ '' => '— Choose a delivery date —' ], $available ),
-        ], $checkout->get_value( 'fishotel_shipping_date' ) );
+        ], null !== $selected ? $selected : ( is_object( $checkout ) ? $checkout->get_value( 'fishotel_shipping_date' ) : '' ) );
         echo '</div>';
     }
 
     public function fishotel_shipping_date_validate() {
+        // Local pickup (10.39): at this hook the address and rates of this request are not
+        // calculated yet, so a posted pickup is left to the second validator.
+        if ( class_exists( 'FisHotel_Pickup' ) && ( FisHotel_Pickup::enabled() || FisHotel_Pickup::posted_is_ours( $_POST ) ) && FisHotel_Pickup::posted_is_pickup( $_POST ) ) return; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checked the checkout nonce
         if ( ! $this->fishotel_cart_contains_fish() ) return;
 
         $date = sanitize_text_field( $_POST['fishotel_shipping_date'] ?? '' );
@@ -711,6 +792,28 @@ trait FisHotel_WooCommerce {
      * (e.g. Block-based checkout, off-site payment gateways).
      */
     public function fishotel_shipping_date_validate_backup( $data, $errors ) {
+        // Local pickup (10.39): the session's chosen method is the truth after WooCommerce
+        // recalculated. A pickup that is no longer on offer was silently swapped for
+        // shipping by WooCommerce: say so, reload, save nothing.
+        // Also when pickup was switched off under an open checkout that still posts our own rate id.
+        if ( class_exists( 'FisHotel_Pickup' ) && ( FisHotel_Pickup::enabled() || FisHotel_Pickup::posted_is_ours( $_POST ) ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+            $posted = FisHotel_Pickup::posted_is_pickup( $_POST ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+            $chosen = FisHotel_Pickup::chosen_is_pickup();
+            if ( $posted && ! $chosen ) {
+                $errors->add( 'shipping_method', FisHotel_Pickup::NOT_AVAILABLE );
+                if ( WC()->session ) {
+                    WC()->session->set( 'reload_checkout', true );
+                }
+                return;
+            }
+            if ( $chosen ) {
+                $problem = $this->fishotel_shipping_date_problem( sanitize_text_field( $_POST['fishotel_shipping_date'] ?? '' ), 'pickup' ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+                if ( '' !== $problem && ! ( function_exists( 'wc_has_notice' ) && wc_has_notice( $problem, 'error' ) ) ) {
+                    $errors->add( 'shipping_date', $problem );
+                }
+                return;
+            }
+        }
         if ( ! $this->fishotel_cart_contains_fish() ) return;
 
         $date = sanitize_text_field( $_POST['fishotel_shipping_date'] ?? '' );
@@ -747,6 +850,15 @@ trait FisHotel_WooCommerce {
      */
     public function fishotel_shipping_date_create_order( $order, $data = [] ) {
         $date = sanitize_text_field( $_POST['fishotel_shipping_date'] ?? '' );
+        // Local pickup (10.39): each way writes its own keys and deletes the other's — a
+        // resumed order (failed payment, same cart) keeps its meta otherwise.
+        if ( class_exists( 'FisHotel_Pickup' ) ) {
+            if ( FisHotel_Pickup::enabled() && FisHotel_Pickup::line_is_pickup( $order ) ) {
+                FisHotel_Pickup::write_pickup( $order, $date ); // WC saves right after
+                return;
+            }
+            FisHotel_Pickup::clear_pickup( $order );
+        }
         if ( $date ) {
             FisHotel_Order_Meta::update( $order, '_fishotel_shipping_date', $date, false ); // WC saves right after
         }
@@ -763,6 +875,13 @@ trait FisHotel_WooCommerce {
             return;
         }
         $order = FisHotel_Order_Meta::order( $order_id );
+        if ( $order && class_exists( 'FisHotel_Pickup' ) && FisHotel_Pickup::enabled() && FisHotel_Pickup::line_is_pickup( $order ) ) {
+            if ( '1' !== (string) $order->get_meta( FisHotel_Pickup::META ) || FisHotel_Pickup::date( $order ) !== $date || '' !== (string) $order->get_meta( '_fishotel_shipping_date' ) ) {
+                FisHotel_Pickup::write_pickup( $order, $date );
+                $order->save();
+            }
+            return;
+        }
         if ( $order && (string) $order->get_meta( '_fishotel_shipping_date' ) !== $date ) {
             FisHotel_Order_Meta::update( $order, '_fishotel_shipping_date', $date );
         }
@@ -780,6 +899,18 @@ trait FisHotel_WooCommerce {
         if ( ! $order ) return;
 
         if ( $order->get_meta( '_fishotel_order_type' ) === 'batch_invoice' ) return;
+
+        // Local pickup (10.39), first: a pickup is never "no delivery date".
+        if ( class_exists( 'FisHotel_Pickup' ) && FisHotel_Pickup::handles( $order ) ) {
+            if ( '1' !== (string) $order->get_meta( FisHotel_Pickup::META ) ) {
+                $order->update_meta_data( FisHotel_Pickup::META, '1' );
+                $order->save_meta_data();
+            }
+            if ( '' === FisHotel_Pickup::date( $order ) ) {
+                FisHotel_Pickup::hold_missing_date( $order, 'checkout' );
+            }
+            return;
+        }
 
         $shipping_date = $order->get_meta( '_fishotel_shipping_date' );
         if ( ! empty( $shipping_date ) ) {
@@ -827,6 +958,24 @@ trait FisHotel_WooCommerce {
         $order->update_meta_data( '_fishotel_shipping_date_checked', '1' );
         $order->save_meta_data();
 
+        // Local pickup (10.39), first: no day = held; a checkout pickup paid when its day
+        // has passed (or is inside the notice) = a note and an admin e-mail, no hold.
+        if ( class_exists( 'FisHotel_Pickup' ) && FisHotel_Pickup::handles( $order ) ) {
+            if ( '1' !== (string) $order->get_meta( FisHotel_Pickup::META ) ) {
+                // Known only by its line (a side door such as the Store API): marked, as net 1 does,
+                // so it is on the Local pickups list.
+                $order->update_meta_data( FisHotel_Pickup::META, '1' );
+                $order->save_meta_data();
+            }
+            $pickup_date = FisHotel_Pickup::date( $order );
+            if ( '' === $pickup_date ) {
+                FisHotel_Pickup::hold_missing_date( $order, 'status change' );
+            } elseif ( 'processing' === $order->get_status() && 'checkout' === $order->get_created_via() ) {
+                FisHotel_Pickup::note_paid_late( $order, $pickup_date );
+            }
+            return;
+        }
+
         $shipping_date = $order->get_meta( '_fishotel_shipping_date' );
         if ( ! empty( $shipping_date ) ) {
             // Already-accepted date: skip capacity (this order is part of its own
@@ -857,6 +1006,28 @@ trait FisHotel_WooCommerce {
      * Editable shipping date field on the admin Edit Order screen.
      */
     public function fishotel_shipping_date_display( $order ) {
+        // Local pickup (10.39): with pickup on (or on a marked pickup) the box carries the tick
+        // box, and on a pickup the date is the pickup day.
+        $pickup_box = class_exists( 'FisHotel_Pickup_Admin' ) && FisHotel_Pickup_Admin::box_wanted( $order );
+        if ( $pickup_box && FisHotel_Pickup::handles( $order ) ) {
+            $p_date = FisHotel_Pickup::date( $order );
+            wp_nonce_field( 'fishotel_save_shipping_date', 'fishotel_shipping_date_nonce' );
+            echo '<p class="form-field form-field-wide">';
+            echo '<label for="fishotel_shipping_date_admin"><strong>FisHotel Pickup Date:</strong></label><br>';
+            echo '<input type="date" id="fishotel_shipping_date_admin" name="fishotel_shipping_date_admin" value="' . esc_attr( $p_date ) . '" style="width:100%;max-width:220px;">';
+            if ( '' !== $p_date ) {
+                echo '<br><span style="color:#999;font-size:12px;">' . esc_html( FisHotel_Pickup::day_label( $p_date ) ) . '</span>';
+                $why = FisHotel_Pickup::rules()->why_not( $p_date, null, false );
+                if ( ! in_array( $why['code'], [ FisHotel_Delivery_Rules::CODE_OK, FisHotel_Delivery_Rules::CODE_TOO_SOON, FisHotel_Delivery_Rules::CODE_TOO_FAR ], true ) ) {
+                    echo '<br><span style="color:#d63638;font-size:12px;font-weight:600;">&#9888; ' . esc_html( $why['message'] ) . '</span>';
+                }
+            } else {
+                echo '<br><span style="color:#d63638;font-size:12px;font-weight:600;">No pickup day chosen.</span>';
+            }
+            echo FisHotel_Pickup_Admin::order_box_html( $order ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside
+            echo '</p>';
+            return;
+        }
         $date  = $order->get_meta( '_fishotel_shipping_date' );
         $value = $date ? esc_attr( $date ) : '';
         wp_nonce_field( 'fishotel_save_shipping_date', 'fishotel_shipping_date_nonce' );
@@ -888,6 +1059,9 @@ trait FisHotel_WooCommerce {
             } else {
                 echo '<br><span style="color:#999;font-size:12px;">' . esc_html( sprintf( '%d deliveries booked for this date (no daily cap)', $cap['booked'] ) ) . '</span>';
             }
+        }
+        if ( $pickup_box ) {
+            echo FisHotel_Pickup_Admin::order_box_html( $order ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside
         }
         echo '</p>';
     }
@@ -921,13 +1095,23 @@ trait FisHotel_WooCommerce {
         $previous = (string) $order->get_meta( '_fishotel_shipping_date' );
         if ( '' !== $date && ! FisHotel_US_Dates::in_years( $date ) ) {
             // The year 1126 or 3026: never stored. The date stays as it was, and the order says why.
-            if ( $date !== $previous ) {
+            if ( $date !== $previous && ! ( class_exists( 'FisHotel_Pickup' ) && FisHotel_Pickup::handles( $order ) && $date === FisHotel_Pickup::date( $order ) ) ) {
                 $order->add_order_note(
                     'FISHOTEL NOTICE (admin): the delivery date was not changed — '
                     . FisHotel_US_Dates::year_refusal( FisHotel_US_Dates::show( $date ) )
                 );
             }
             return;
+        }
+
+        // Local pickup (10.39): the tick box decides first. A pickup's day is its pickup date;
+        // unticking (allowed once the shipping line no longer says Local pickup) makes the
+        // posted day the delivery date below.
+        if ( class_exists( 'FisHotel_Pickup_Admin' ) && isset( $_POST['fishotel_pickup_admin_present'] ) ) {
+            $way = FisHotel_Pickup_Admin::admin_save( $order, ! empty( $_POST['fishotel_pickup_admin'] ), $date );
+            if ( 'pickup' === $way || 'refused' === $way ) {
+                return;
+            }
         }
 
         if ( $date ) {

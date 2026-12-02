@@ -337,6 +337,9 @@ require_once dirname( __DIR__ ) . '/includes/class-delivery-rules.php';
 require_once dirname( __DIR__ ) . '/includes/class-order-meta.php';
 require_once dirname( __DIR__ ) . '/includes/class-selling-price.php';
 require_once dirname( __DIR__ ) . '/includes/class-woocommerce.php';
+// The cases below were written on Monday, November 30, 2026 ("Sunday the 29th has passed",
+// "Tuesday the 1st is open"): hold the rules' clock there (10.39), or they fail from December 1 on.
+FisHotel_Delivery_Rules::set_clock( function () { return new DateTimeImmutable( '2026-11-30 12:00:00', new DateTimeZone( 'America/Chicago' ) ); } );
 
 class FH_US_Host {
     use FisHotel_WooCommerce;

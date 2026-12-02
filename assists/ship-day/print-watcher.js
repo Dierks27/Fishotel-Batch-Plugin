@@ -897,7 +897,26 @@
      * the controller. Without the folder API there is no button, only one
      * quiet line beside the files; nothing here throws on any browser.
      */
-    function mount(win, box) {
+    /**
+     * The box's two sentences that count the files. Ship Day's paperwork makes two
+     * (Brother and RX106HD); the local pickups' paperwork makes one, for the Brother
+     * (opts.single, 10.39).
+     */
+    function words(opts) {
+        if (opts && opts.single) {
+            return {
+                intro: 'This page can put the file straight into the Print Watcher’s folder, and the Print Watcher prints it on the Brother — no Print to press.',
+                waiting: 'Send to the printers appears here when the file is ready.'
+            };
+        }
+        return {
+            intro: 'This page can put the two files straight into the Print Watcher’s folder, and the Print Watcher prints each one on its own printer — no Print to press.',
+            waiting: 'Send to the printers appears here when the two files are ready.'
+        };
+    }
+
+    function mount(win, box, opts) {
+        var copy = words(opts);
         var doc = win.document;
         var ok = supported(win);
         var storage = null;
@@ -950,7 +969,7 @@
             if (!v.folder) {
                 var p = el('p', '', 'margin:4px 0;');
                 p.appendChild(el('strong', 'Send to the printers. '));
-                p.appendChild(doc.createTextNode('This page can put the two files straight into the Print Watcher’s folder, and the Print Watcher prints each one on its own printer — no Print to press. Choose the folder once (Documents → ' + v.expected + '); the browser then asks whether this site may edit files there — press Allow. This browser remembers the folder.'));
+                p.appendChild(doc.createTextNode(copy.intro + ' Choose the folder once (Documents → ' + v.expected + '); the browser then asks whether this site may edit files there — press Allow. This browser remembers the folder.'));
                 box.appendChild(p);
                 var pc = el('p', '', 'margin:8px 0;');
                 pc.appendChild(button('Choose the Print Watcher folder', 'fh-sd-pw-choose', function () { ctl.choose(); }, v.ready));
@@ -986,7 +1005,7 @@
                     ps.appendChild(send);
                     box.appendChild(ps);
                 } else {
-                    box.appendChild(el('p', 'Send to the printers appears here when the two files are ready.', MUTED));
+                    box.appendChild(el('p', copy.waiting, MUTED));
                 }
             }
             if (v.message) {
@@ -1042,6 +1061,7 @@
         lineText: lineText,
         question: question,
         create: create,
-        mount: mount
+        mount: mount,
+        words: words
     };
 }));
