@@ -2132,7 +2132,7 @@ trait FisHotel_Admin {
 
 /* WP notices on dark bg */
 .notice { background: #2a2a2a !important; border-color: #555 !important; color: #ddd !important; }
-.notice p, .notice li { color: #ddd !important; }
+.notice p { color: #ddd !important; }
 .notice a { color: #2986cc !important; }
 .notice-success { border-left-color: #27ae60 !important; }
 .notice-error { border-left-color: #c0392b !important; }
@@ -3028,30 +3028,41 @@ trait FisHotel_Admin {
 
     /**
      * "Fish for sale at $0.00" (10.40): published products and sizes (variations), in stock or
-     * on backorder, whose Regular price, Sale price or price is stored as 0 and that are fish —
-     * a Master Fish's product, or in Quarantined Fish (or a category under it). Blank prices are
-     * not listed: WooCommerce cannot sell a product with no price. Read only.
+     * on backorder, whose Regular price, Sale price or price is stored as a plain number under
+     * half a cent — $0.00 or below (10.39 also copied a typed -5) — and that are fish: a Master
+     * Fish's product, or in Quarantined Fish (or a category under it). Blank prices are not
+     * listed: WooCommerce cannot sell a product with no price. Read only.
      *
-     * @return array[] ['title', 'zero' => labels, 'edit_url', 'variation' => bool]
+     * The database is read in pages by ID until the end, and only then is each product checked
+     * for being a fish, so $0.00 things that are not fish can never push a fish out. Every fish
+     * found is returned, sorted by name; list_html() prints the first 200 and counts the rest.
+     *
+     * @param int $page Rows per database read.
+     * @return array[] ['title', 'zero' => labels with amounts, 'edit_url', 'variation' => bool]
      */
-    public function zero_price_fish() {
+    public function zero_price_fish( $page = 500 ) {
         global $wpdb;
-        $sql = "SELECT p.ID, p.post_parent, p.post_type, p.post_title,
-                    rp.meta_value AS regular, sp.meta_value AS sale, pp.meta_value AS price
+        $page    = max( 1, (int) $page );
+        $is_free = FisHotel_Zero_Price::price_sql( 'pm.meta_value' );
+        $sql     = "SELECT p.ID, p.post_parent, p.post_type, p.post_title
                 FROM {$wpdb->posts} p
-                INNER JOIN {$wpdb->postmeta} ss ON ss.post_id = p.ID AND ss.meta_key = '_stock_status' AND ss.meta_value IN ('instock', 'onbackorder')
-                LEFT JOIN {$wpdb->postmeta} rp ON rp.post_id = p.ID AND rp.meta_key = '_regular_price'
-                LEFT JOIN {$wpdb->postmeta} sp ON sp.post_id = p.ID AND sp.meta_key = '_sale_price'
-                LEFT JOIN {$wpdb->postmeta} pp ON pp.post_id = p.ID AND pp.meta_key = '_price'
                 LEFT JOIN {$wpdb->posts} parent ON parent.ID = p.post_parent
-                WHERE p.post_status = 'publish'
+                WHERE p.ID > %d
+                  AND p.post_status = 'publish'
                   AND ( p.post_type = 'product' OR ( p.post_type = 'product_variation' AND parent.post_status = 'publish' ) )
-                  AND ( ( rp.meta_value REGEXP '^[[:space:]]*0*[.]?0*[[:space:]]*$' AND TRIM( rp.meta_value ) NOT IN ('', '.') )
-                     OR ( sp.meta_value REGEXP '^[[:space:]]*0*[.]?0*[[:space:]]*$' AND TRIM( sp.meta_value ) NOT IN ('', '.') )
-                     OR ( pp.meta_value REGEXP '^[[:space:]]*0*[.]?0*[[:space:]]*$' AND TRIM( pp.meta_value ) NOT IN ('', '.') ) )
-                ORDER BY p.post_title
-                LIMIT 200";
-        $found = $wpdb->get_results( $sql );
+                  AND EXISTS ( SELECT 1 FROM {$wpdb->postmeta} ss WHERE ss.post_id = p.ID AND ss.meta_key = '_stock_status' AND ss.meta_value IN ('instock', 'onbackorder') )
+                  AND EXISTS ( SELECT 1 FROM {$wpdb->postmeta} pm WHERE pm.post_id = p.ID AND pm.meta_key IN ('_regular_price', '_sale_price', '_price') AND {$is_free} )
+                ORDER BY p.ID
+                LIMIT %d";
+        $found = [];
+        $last  = 0;
+        do {
+            $batch = (array) $wpdb->get_results( $wpdb->prepare( $sql, $last, $page ) );
+            foreach ( $batch as $r ) {
+                $found[] = $r;
+                $last    = max( $last, (int) $r->ID );
+            }
+        } while ( count( $batch ) === $page );
         if ( empty( $found ) ) return [];
 
         $master_products = array_map( 'intval', (array) $wpdb->get_col(
@@ -3066,15 +3077,20 @@ trait FisHotel_Admin {
 
         $rows = [];
         foreach ( $found as $r ) {
+            $id           = (int) $r->ID;
             $is_variation = 'product_variation' === $r->post_type;
-            $owner        = $is_variation ? (int) $r->post_parent : (int) $r->ID;
+            $owner        = $is_variation ? (int) $r->post_parent : $id;
             $is_fish      = (int) get_post_meta( $owner, '_linked_fish_master', true ) > 0
                 || in_array( $owner, $master_products, true )
                 || ( $qt_terms && has_term( $qt_terms, 'product_cat', $owner ) );
             if ( ! $is_fish ) continue;
             // A fish with sizes: WooCommerce copies its cheapest size's price onto it; the size is listed.
             if ( ! $is_variation && has_term( 'variable', 'product_type', $owner ) ) continue;
-            $zero = FisHotel_Zero_Price::zero_fields( [ 'regular' => $r->regular, 'sale' => $r->sale, 'price' => $r->price ] );
+            $zero = FisHotel_Zero_Price::zero_fields( [
+                'regular' => get_post_meta( $id, '_regular_price', true ),
+                'sale'    => get_post_meta( $id, '_sale_price', true ),
+                'price'   => get_post_meta( $id, '_price', true ),
+            ] );
             if ( ! $zero ) continue;
             $rows[] = [
                 'title'     => (string) $r->post_title,
@@ -3083,6 +3099,7 @@ trait FisHotel_Admin {
                 'variation' => $is_variation,
             ];
         }
+        usort( $rows, function ( $a, $b ) { return strnatcasecmp( $a['title'], $b['title'] ); } );
         return $rows;
     }
 
@@ -3472,10 +3489,20 @@ trait FisHotel_Admin {
         if ( ! $master || $master->post_type !== 'fish_master' ) wp_die( 'Invalid Master.' );
         $made = $this->make_product_from_master( $master_id );
         if ( $made['product_id'] ) {
-            wp_redirect( admin_url( 'post.php?post=' . $made['product_id'] . '&action=edit' . ( $made['priced'] ? '' : '&fishotel_no_price=1' ) ) );
+            wp_redirect( $this->created_product_url( $made ) );
             exit;
         }
         wp_die( 'Failed to create product.' );
+    }
+
+    /**
+     * Where "Create Woo Product" sends the person: the new product's screen, with
+     * &fishotel_no_price=1 when it has no price (new_product_no_price_notice() then says so).
+     *
+     * @param array $made make_product_from_master()'s answer.
+     */
+    public function created_product_url( array $made ) {
+        return admin_url( 'post.php?post=' . (int) $made['product_id'] . '&action=edit' . ( ! empty( $made['priced'] ) ? '' : '&fishotel_no_price=1' ) );
     }
 
     /**

@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.40 - A fish never goes on sale at $0.00 because its Master Fish has no Selling Price: an empty, 0 or not-a-number Selling Price (Master Fish screen, Import Master Prices, Create Woo Product) leaves the shop product's price as it is and says so on the screen; a real price still copies; "Fish for sale at $0.00" list on the Master Fish Library and Batch HQ
+ * Description:       v10.40 - A fish never goes on sale at $0.00 because its Master Fish has no Selling Price: an empty, 0 or not-a-number Selling Price (Master Fish screen, Import Master Prices, Create Woo Product) leaves the shop product's price as it is and says so on the screen; a real price still copies; "Fish for sale at $0.00" list (also below $0) on the Master Fish Library and Batch HQ
  * Version:           10.40
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
