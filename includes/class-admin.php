@@ -2984,7 +2984,10 @@ trait FisHotel_Admin {
         if ( 'write' === $box['action'] ) {
             update_post_meta( $post_id, '_selling_price', $box['value'] );
         } elseif ( 'none' === $box['action'] ) {
-            delete_post_meta( $post_id, '_selling_price' ); // never 0; the shop product keeps its price
+            // Stored empty, never 0 and never removed: the row stays, so the next real price is an
+            // update and updated_post_meta copies it to the shop product as before (a removed row would
+            // come back as added_post_meta, which the sync does not listen to). The sync refuses ''.
+            update_post_meta( $post_id, '_selling_price', '' );
             $woo_id  = (int) get_post_meta( $post_id, '_wc_product_id', true );
             $product = $woo_id > 0 && function_exists( 'wc_get_product' ) ? wc_get_product( $woo_id ) : false;
             set_transient( 'fishotel_master_price_notice_' . get_current_user_id(), [

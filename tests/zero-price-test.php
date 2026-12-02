@@ -294,10 +294,14 @@ foreach ( $cases as $label => $typed ) {
     fh_master( 11, 10, '30' );
     fh_master_save( $plugin, 11, [ 'selling_price' => $typed ] );
     check( "box {$label}: the product keeps \$30 (Regular price, price)", [ '30', '30', null ] === fh_prices( 10 ), json_encode( fh_prices( 10 ) ) );
-    check( "box {$label}: the Master Fish has no Selling Price (never 0)", null === fh_m( 11, '_selling_price' ), var_export( fh_m( 11, '_selling_price' ), true ) );
+    check( "box {$label}: the Master Fish has no Selling Price (stored empty, never 0)", '' === fh_m( 11, '_selling_price' ), var_export( fh_m( 11, '_selling_price' ), true ) );
     $screen = fh_master_screen( $plugin, 11 );
     check( "box {$label}: the screen says it has no Selling Price yet and the product keeps \$30.00", false !== strpos( $screen, 'Zero Test Goby has no Selling Price yet' ) && false !== strpos( $screen, 'keeps its price of $30.00' ), $screen );
 }
+
+// A2. After an empty save, the next real price still reaches the product (the row is kept, so it is an update).
+fh_master_save( $plugin, 11, [ 'selling_price' => '34' ] );
+check( 'empty save, then 34: Master Fish 34 and the product follows (Regular price, price, Selling Price)', '34' === fh_m( 11, '_selling_price' ) && [ '34', '34', '34' ] === fh_prices( 10 ), json_encode( fh_prices( 10 ) ) );
 
 // B. A product with no price stays without one (WooCommerce cannot sell a blank).
 fh_reset();
