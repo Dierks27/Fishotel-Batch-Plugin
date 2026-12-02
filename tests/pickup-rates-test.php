@@ -57,6 +57,25 @@ check( 'states', $base !== $tag( [ 'options' => [ 'fishotel_pickup_states' => [ 
 check( 'theme ready', $base !== $tag( [ 'theme_ready' => false ] ) );
 check( 'an open order to ride on', $base !== $tag( [], function () { $GLOBALS['fh_t']['host'] = new WC_Order( 5101, 'processing' ); } ) );
 check( 'no open pickup day', $base !== $tag( [ 'options' => [ 'fishotel_pickup_days' => [] ] ] ) );
+// Review (checkout and privacy), finding 1: the Store API reused the classic page's stored rates (same tag), so
+// it was offered "Local pickup" and placed it with no day and no checks.
+$classic = $tag();
+$store   = $tag( [], function () { $GLOBALS['fh_t']['rest'] = true; } );
+check( 'a Store API request (block checkout, express buttons) gets another tag than the classic page', $classic !== $store );
+
+section( 'Customers outside the five states: no open-order look-up and no calendar work (review: nothing else changed, finding 5)' );
+FisHotel_Checkout_Reuse::$asked = [];
+$pkg = fh_t_world( [ 'state' => 'IL' ] );
+$GLOBALS['fh_t']['host'] = new WC_Order( 5102, 'processing' );
+$out = FisHotel_Pickup::filter_packages( [ $pkg ] );
+FisHotel_Pickup::filter_rates( $pkg['rates'], $out[0] );
+same( 'Illinois: the theme\'s open-order scan is never asked', [], FisHotel_Checkout_Reuse::$asked );
+check( 'Illinois and Wisconsin still get different tags (the cache splits by state)', $out[0]['fishotel_pickup'] !== FisHotel_Pickup::filter_packages( [ fh_t_world( [ 'state' => 'WI' ] ) ] )[0]['fishotel_pickup'] );
+FisHotel_Checkout_Reuse::$asked = [];
+$pkg = fh_t_world( [ 'state' => 'WI' ] );
+FisHotel_Pickup::filter_rates( $pkg['rates'], FisHotel_Pickup::filter_packages( [ $pkg ] )[0] );
+check( 'Wisconsin: asked as before', count( FisHotel_Checkout_Reuse::$asked ) >= 1 );
+
 $pkg = fh_t_world();
 same( 'the package count is kept for the rate filter', 1, FisHotel_Pickup::filter_packages( [ $pkg ] )[0]['fishotel_pickup_packages'] );
 same( 'two packages', 2, FisHotel_Pickup::filter_packages( [ $pkg, $pkg ] )[1]['fishotel_pickup_packages'] );

@@ -120,6 +120,11 @@ same( 'a day-after date says it closes delivery only', 'delivery', $map['2026-09
 same( 'a holiday closes both', 'both', $map['2026-12-25']['closes'] );
 same( 'Christmas Eve is a holiday in its own right, not "the day after"', 'Christmas Eve', $map['2026-12-24']['reason'] );
 
+section( 'Plain words: "pickup" on the Delivery page means the customer collecting, never UPS' );
+$sh = $H::settings_html();
+check( 'the eves: "no regular UPS collection"', false !== strpos( $sh, 'December 24 — UPS limited service, no regular UPS collection' ) && false === strpos( $sh, 'no normal pickup' ) );
+check( 'the day-after tick box: "a day UPS does not collect"', false !== strpos( $sh, 'Also close delivery the day after a day UPS does not collect (the box could not leave)' ) && false === strpos( $sh, 'no-pickup day' ) );
+
 section( 'An unticked holiday is open; so is the day after it' );
 $open_labor = $defaults;
 $open_labor['closed']['labor_day'] = false;

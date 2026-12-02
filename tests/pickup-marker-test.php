@@ -26,12 +26,24 @@ $ship   = new WC_Order( 604, 'processing', [ '_fishotel_shipping_date' => '2026-
 $ship->ship_lines = [ new FH_T_Ship_Line( 'flat_rate', 'UPS Next Day Air', 59.99 ) ];
 $zero   = new WC_Order( 605, 'processing', [ '_fishotel_pickup' => '0' ] );
 check( 'the marker', fishotel_is_pickup_order( $marked ) );
-check( 'a local_pickup shipping line', fishotel_is_pickup_order( $lp ) );
-check( 'a pickup_location shipping line (WooCommerce\'s other pickup id)', fishotel_is_pickup_order( $pl ) );
+check( 'switch on: a local_pickup shipping line', fishotel_is_pickup_order( $lp ) );
+check( 'switch on: a pickup_location shipping line (WooCommerce\'s other pickup id)', fishotel_is_pickup_order( $pl ) );
 check( 'a shipped order is not', ! fishotel_is_pickup_order( $ship ) );
 check( 'a marker that is not exactly "1" is not', ! fishotel_is_pickup_order( $zero ) );
 check( 'an order id works too', fishotel_is_pickup_order( 601 ) );
 check( 'nothing is not', ! fishotel_is_pickup_order( null ) );
+
+// Review (nothing else changed), finding 1: the theme and Misc ask this function, and it counted a bare Local
+// pickup line while Batch itself (handles()) did not: an existing order with a zone's Local pickup line changed in
+// the theme and Misc the moment they were installed. The contract answer is now what Batch acts on.
+fh_t_world( [ 'options' => [ 'fishotel_pickup_enabled' => '0' ] ] );
+check( 'switch off: a bare Local pickup line is NOT a pickup to the other plugins either', ! fishotel_is_pickup_order( $lp ) && ! fishotel_is_pickup_order( $pl ) );
+check( 'switch off: a marked pickup still is', fishotel_is_pickup_order( $marked ) );
+fh_t_world();
+FisHotel_Pickup::set_theme_ready( false );
+check( 'old theme: a bare Local pickup line is not a pickup', ! fishotel_is_pickup_order( $lp ) );
+FisHotel_Pickup::set_theme_ready( null );
+fh_t_world();
 
 section( 'fishotel_pickup_date()' );
 same( 'the stored day', '2026-12-04', fishotel_pickup_date( $marked ) );

@@ -44,7 +44,7 @@ check( 'customers choose a day, not a time', false !== strpos( $h, 'Customers ch
 check( 'the hidden marker that the section was posted', false !== strpos( $h, 'name="pickup_settings_present" value="1"' ) );
 check( 'read-only: offered to the five states', false !== strpos( $h, 'Offered to: MN, WI, SD, ND, IA' ) );
 check( 'read-only: earliest pickup tomorrow', false !== strpos( $h, 'Earliest pickup: tomorrow' ) );
-check( 'read-only: blocked dates close pickups too', false !== strpos( $h, 'Blocked dates and the holidays below also close pickups' ) );
+check( 'read-only: blocked dates close pickups too', false !== strpos( $h, 'Blocked dates and the holidays above also close pickups' ) );
 check( 'read-only: no delivery slot', false !== strpos( $h, 'Pickups do not count toward Max Deliveries Per Day' ) );
 check( 'read-only: the paperwork', false !== strpos( $h, 'No shipping label; the invoice prints from the Local pickups list on Ship Day.' ) );
 foreach ( [ 'fishotel_pickup_enabled', 'fishotel_pickup_town', 'fishotel_pickup_address', 'fishotel_pickup_hours', 'fishotel_pickup_days' ] as $opt ) {
@@ -82,6 +82,15 @@ $h = $A::settings_html();
 check( 'waiting for the theme', false !== strpos( $h, 'Waiting for theme 1.33.0' ) );
 check( 'no red line with no open pickup', false === strpos( $h, 'rolled back' ) );
 new WC_Order( 901, 'processing', [ '_fishotel_pickup' => '1', '_fishotel_pickup_date' => '2026-12-04' ] );
-check( 'theme rolled back while pickups are open: in red', false !== strpos( $A::settings_html(), 'switch pickup off until the theme is updated again' ) );
+check( 'theme rolled back while pickups are open: in red', false !== strpos( $A::settings_html(), 'Put the theme back to 1.33.0; until then, check each new order from these customers' ) );
+
+section( 'Review fixes: escaping and the "until ticked" line' );
+fh_t_world( [ 'options' => [ 'fishotel_pickup_address' => "</textarea><script>x()</script>", 'fishotel_pickup_hours' => '"><script>y()</script>', 'fishotel_pickup_town' => '<b>Town</b>' ] ] );
+$h = $A::settings_html();
+check( 'the address is escaped in its box', false === strpos( $h, '<script>x()' ) );
+check( 'the hours are escaped (field and help line)', false === strpos( $h, '<script>y()' ) );
+check( 'switched on: no "Nothing changes for customers until this is ticked"', false === strpos( $h, 'until this is ticked and saved' ) );
+fh_t_world( [ 'options' => [ 'fishotel_pickup_enabled' => '0' ] ] );
+check( 'switched off: the line is there', false !== strpos( $A::settings_html(), 'until this is ticked and saved' ) );
 
 finish();

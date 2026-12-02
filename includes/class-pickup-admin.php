@@ -93,11 +93,11 @@ class FisHotel_Pickup_Admin {
         $colour = 'ok' === $status[0] ? '#2ecc71' : ( 'off' === $status[0] ? '#aaa' : '#f0c060' );
         $h .= '<p style="margin:0 0 10px;font-size:13px;color:' . $colour . ';"><strong>' . esc_html( $status[1] ) . '</strong></p>';
         if ( ! FisHotel_Pickup::theme_ready() && self::open_pickups() ) {
-            $h .= '<p style="margin:0 0 10px;font-size:13px;color:#ff6b6b;font-weight:700;">Open local pickups exist but the theme is older than 1.33.0 (rolled back?): the next order could be combined with a pickup. Please switch pickup off until the theme is updated again.</p>';
+            $h .= '<p style="margin:0 0 10px;font-size:13px;color:#ff6b6b;font-weight:700;">Open local pickups exist but the theme is older than 1.33.0 (rolled back?): a customer&rsquo;s next order could be locked onto their open pickup, shipped for $0 and put in a box with it. Put the theme back to 1.33.0; until then, check each new order from these customers.</p>';
         }
         $h .= '<table class="form-table">';
         $h .= '<tr><th style="color:#ddd;">Offer local pickup</th><td><label style="color:#ddd;font-size:13px;display:flex;align-items:center;gap:6px;"><input type="checkbox" name="pickup_enabled" value="1"' . ( $enabled ? ' checked' : '' ) . '> Offer local pickup at checkout</label>'
-            . '<small style="display:block;margin-top:5px;color:#aaa;">Nothing changes for customers until this is ticked and saved.</small></td></tr>';
+            . ( $enabled ? '' : '<small style="display:block;margin-top:5px;color:#aaa;">Nothing changes for customers until this is ticked and saved.</small>' ) . '</td></tr>';
         $h .= '<tr><th style="color:#ddd;vertical-align:top;padding-top:10px;">Pickup days</th><td><div style="display:flex;gap:16px;flex-wrap:wrap;">';
         foreach ( self::DAY_NAMES as $d ) {
             $h .= '<label style="color:#ddd;font-size:13px;display:flex;align-items:center;gap:6px;"><input type="checkbox" name="pickup_days[]" value="' . esc_attr( $d ) . '"' . ( in_array( $d, $days, true ) ? ' checked' : '' ) . '>' . esc_html( substr( $d, 0, 3 ) ) . '</label>';
@@ -115,7 +115,7 @@ class FisHotel_Pickup_Admin {
         $h .= '<ul style="margin:6px 0 0 18px;color:#aaa;font-size:12px;">';
         $h .= '<li>Offered to: ' . esc_html( implode( ', ', FisHotel_Pickup::states() ) ) . ' (by the billing address, or the shipping address when the customer ships elsewhere).</li>';
         $h .= '<li>Earliest pickup: ' . ( 1 === $notice ? 'tomorrow' : 'in ' . (int) $notice . ' days' ) . ' (Min Advance Days minus one: a pickup spends no day in transit). Never the same day.</li>';
-        $h .= '<li>Blocked dates and the holidays below also close pickups (the day after a holiday does not).</li>';
+        $h .= '<li>Blocked dates and the holidays above also close pickups (the day after a holiday does not).</li>';
         $h .= '<li>Pickups do not count toward Max Deliveries Per Day.</li>';
         $h .= '<li>No shipping label; the invoice prints from the Local pickups list on Ship Day.</li>';
         $h .= '<li>Pickup is free. A cart with an item our supplier posts, or one that travels with an open order, is not offered pickup.</li>';
@@ -238,7 +238,7 @@ class FisHotel_Pickup_Admin {
         if ( $ticked && ! $is ) {
             $why = self::refusal( $order );
             if ( '' !== $why ) {
-                $order->add_order_note( 'FISHOTEL NOTICE (admin): not made a local pickup — ' . $why . '. Nothing was changed.' );
+                self::refuse( $order, 'Not made a local pickup — ' . $why . '. Nothing was changed.' );
                 return 'refused';
             }
             FisHotel_Pickup::write_pickup( $order, $date );
@@ -280,7 +280,7 @@ class FisHotel_Pickup_Admin {
         }
         if ( ! $ticked && $is ) {
             if ( FisHotel_Pickup::line_is_pickup( $order ) ) {
-                $order->add_order_note( 'FISHOTEL NOTICE (admin): Local pickup was not removed — the shipping line still says Local pickup. To ship it instead: set the order On hold, replace the Local pickup line with the shipping charge, set it Processing, then untick Local pickup and Update.' );
+                self::refuse( $order, 'Local pickup was not removed — the shipping line still says Local pickup. To ship it instead: set the order On hold, replace the Local pickup line with the shipping charge, set it Processing, then untick Local pickup and Update.' );
                 return 'refused';
             }
             $order->delete_meta_data( FisHotel_Pickup::META );
@@ -290,6 +290,14 @@ class FisHotel_Pickup_Admin {
             return 'unticked';
         }
         return 'none';
+    }
+
+    /** A refused order-screen change: an order note, and the same words at the top of the screen (WooCommerce shows it on the next load). */
+    private static function refuse( $order, $sentence ) {
+        $order->add_order_note( 'FISHOTEL NOTICE (admin): ' . lcfirst( $sentence ) );
+        if ( class_exists( 'WC_Admin_Meta_Boxes' ) && method_exists( 'WC_Admin_Meta_Boxes', 'add_error' ) ) {
+            WC_Admin_Meta_Boxes::add_error( 'Order #' . $order->get_order_number() . ': ' . $sentence );
+        }
     }
 
     /* ─────────────────────────────────────────────
@@ -417,6 +425,8 @@ class FisHotel_Pickup_Admin {
         $flags = [];
         if ( 'on-hold' === $o->get_status() ) {
             $flags[] = '<strong style="color:#f0c060;">ON HOLD — not paid</strong>';
+        } elseif ( 'processing' === $o->get_status() && ! FisHotel_Pickup::is_paid( $o ) ) {
+            $flags[] = '<strong style="color:#f0c060;">NOT PAID YET — pays at pickup</strong>'; // cash on delivery
         }
         if ( '' === FisHotel_Pickup::hours() && 'collected' !== $group ) {
             $flags[] = '<span style="color:#f0c060;">Agree a time</span>';
@@ -424,8 +434,8 @@ class FisHotel_Pickup_Admin {
         $printed = trim( (string) $o->get_meta( FisHotel_Pickup::META_PRINTED ) );
         $inv     = FisHotel_Ship_Day_Paperwork::invoice_url( $o );
         $h  = '<tr style="border-bottom:1px solid #2e2e2e;vertical-align:top;">';
-        $h .= '<td style="padding:6px 8px;white-space:nowrap;">' . esc_html( '' !== $date ? FisHotel_Pickup::day_label( $date, 'D, M j' ) : '—' ) . '</td>';
-        $h .= '<td style="padding:6px 8px;white-space:nowrap;"><a href="' . esc_url( $url ) . '" style="color:#2986cc;">#' . esc_html( $num ) . '</a></td>';
+        $h .= '<td style="padding:6px 8px;">' . esc_html( '' !== $date ? FisHotel_Pickup::day_label( $date, 'D, M j' ) : '—' ) . '</td>';
+        $h .= '<td style="padding:6px 8px;"><a href="' . esc_url( $url ) . '" style="color:#2986cc;">#' . esc_html( $num ) . '</a></td>';
         $h .= '<td style="padding:6px 8px;">' . esc_html( trim( $o->get_billing_first_name() . ' ' . $o->get_billing_last_name() ) ) . '<br><span style="color:#aaa;">' . esc_html( (string) $o->get_billing_phone() ) . '</span></td>';
         $h .= '<td style="padding:6px 8px;">' . esc_html( implode( ', ', $items['lines'] ) );
         $note = trim( (string) $o->get_customer_note() );
@@ -435,13 +445,14 @@ class FisHotel_Pickup_Admin {
         if ( $flags ) {
             $h .= '<br>' . implode( ' · ', $flags );
         }
-        $h .= '</td><td style="padding:6px 8px;white-space:nowrap;">';
+        $h .= '</td><td style="padding:6px 8px;">';
+        $printable = 'collected' !== $group && 'processing' === $o->get_status() && FisHotel_Pickup::is_paid( $o );
         if ( '' !== $inv ) {
-            $h .= '<a href="' . esc_url( $inv ) . '" target="_blank" rel="noopener" style="color:#2986cc;">Invoice</a>';
+            $h .= '<a href="' . esc_url( $inv ) . '" target="_blank" rel="noopener" style="color:#2986cc;">Invoice</a>' . ( $printable ? ' · ' : '' );
         }
-        if ( 'collected' !== $group && 'processing' === $o->get_status() ) {
-            $h .= ' <span data-pu-printed="' . (int) $o->get_id() . '" style="color:#7bd88f;font-size:12px;">' . ( '' !== $printed ? '&#10003; ' . esc_html( 'printed ' . FisHotel_US_Dates::show( substr( $printed, 0, 10 ) ) . ' ' . self::time_text( $printed ) ) : '' ) . '</span>';
-            $h .= ' <button type="button" class="fh-pu-paperwork button-link" data-order="' . (int) $o->get_id() . '" data-day="' . esc_attr( $date ) . '" style="color:#2986cc;background:none;border:none;cursor:pointer;font-size:12px;text-decoration:underline;padding:0;">' . ( '' !== $printed ? 'Print again' : 'Print' ) . '</button>';
+        if ( $printable ) {
+            $h .= '<button type="button" class="fh-pu-paperwork button-link" data-order="' . (int) $o->get_id() . '" data-day="' . esc_attr( $date ) . '" style="color:#2986cc;background:none;border:none;cursor:pointer;font-size:12px;text-decoration:underline;padding:0;">' . ( '' !== $printed ? 'Print again' : 'Print' ) . '</button>';
+            $h .= '<br><span data-pu-printed="' . (int) $o->get_id() . '" style="color:#7bd88f;font-size:12px;">' . ( '' !== $printed ? '&#10003; ' . esc_html( 'printed ' . FisHotel_US_Dates::show( substr( $printed, 0, 10 ) ) . ' ' . self::time_text( $printed ) ) : '' ) . '</span>';
         }
         $h .= '</td></tr>';
         return $h;
@@ -450,6 +461,41 @@ class FisHotel_Pickup_Admin {
     private static function time_text( $mysql ) {
         $d = DateTimeImmutable::createFromFormat( 'Y-m-d H:i:s', (string) $mysql );
         return $d ? $d->format( 'g:i A' ) : '';
+    }
+
+    /**
+     * The day the evening-before button prints: the first day after $today that is an
+     * open pickup day (a ticked weekday, not blocked, not a holiday), or that already has
+     * an open pickup on it (a day set by hand). Friday evening: Monday. Within 14 days,
+     * else tomorrow.
+     */
+    public static function next_print_day( $today, array $orders ) {
+        $limit = FisHotel_Holidays::add_days( $today, 14 );
+        $have  = [];
+        foreach ( $orders as $o ) {
+            $d = FisHotel_Pickup::date( $o );
+            if ( '' !== $d && $d > $today && 'completed' !== $o->get_status() ) {
+                $have[ $d ] = true;
+            }
+        }
+        $ok = [ FisHotel_Delivery_Rules::CODE_OK, FisHotel_Delivery_Rules::CODE_TOO_SOON, FisHotel_Delivery_Rules::CODE_TOO_FAR ];
+        for ( $d = FisHotel_Holidays::add_days( $today, 1 ); $d <= $limit; $d = FisHotel_Holidays::add_days( $d, 1 ) ) {
+            if ( isset( $have[ $d ] ) || in_array( FisHotel_Pickup::rules()->why_not( $d, null, false )['code'], $ok, true ) ) {
+                return $d;
+            }
+        }
+        return FisHotel_Holidays::add_days( $today, 1 );
+    }
+
+    /** Paid pickups of a day whose paperwork has not been printed yet (what the day's button prints). */
+    private static function waiting_count( array $orders, $day ) {
+        $n = 0;
+        foreach ( $orders as $o ) {
+            if ( FisHotel_Pickup::date( $o ) === $day && 'processing' === $o->get_status() && FisHotel_Pickup::is_paid( $o ) && '' === trim( (string) $o->get_meta( FisHotel_Pickup::META_PRINTED ) ) ) {
+                $n++;
+            }
+        }
+        return $n;
     }
 
     /** Whether the panel is shown: pickup on, or marked pickups exist. */
@@ -466,11 +512,13 @@ class FisHotel_Pickup_Admin {
         }
         $g        = self::groups( $orders, $today );
         $tomorrow = FisHotel_Holidays::add_days( $today, 1 );
+        $next     = self::next_print_day( $today, $orders );
         $nonce    = function_exists( 'wp_create_nonce' ) ? wp_create_nonce( FisHotel_Ship_Day_Paperwork::PICKUP_ACTION ) : '';
         $ajax     = admin_url( 'admin-ajax.php' );
         $btn      = 'background:#2e7d32;color:#fff;font-weight:700;border:none;border-radius:6px;padding:8px 18px;font-size:13px;cursor:pointer;';
 
-        $h  = '<div id="fh-pickups" data-ajax="' . esc_attr( $ajax ) . '" data-action="' . esc_attr( FisHotel_Ship_Day_Paperwork::PICKUP_ACTION ) . '" data-done="' . esc_attr( FisHotel_Ship_Day_Paperwork::PICKUP_DONE_ACTION ) . '" data-nonce="' . esc_attr( $nonce ) . '" style="background:#1e1e1e;border:1px solid #444;border-radius:8px;padding:20px 24px;max-width:960px;margin:0 0 16px;color:#ddd;" class="fh-no-print">';
+        $h  = '<style>@media (max-width:782px){#fh-pickups table{table-layout:auto!important}#fh-pickups col{width:auto!important}#fh-pickups{padding:14px 12px!important}}</style>';
+        $h .= '<div id="fh-pickups" data-ajax="' . esc_attr( $ajax ) . '" data-action="' . esc_attr( FisHotel_Ship_Day_Paperwork::PICKUP_ACTION ) . '" data-done="' . esc_attr( FisHotel_Ship_Day_Paperwork::PICKUP_DONE_ACTION ) . '" data-nonce="' . esc_attr( $nonce ) . '" style="background:#1e1e1e;border:1px solid #444;border-radius:8px;padding:20px 24px;max-width:960px;margin:0 0 16px;color:#ddd;" class="fh-no-print">';
         $h .= '<h2 style="color:#2986cc;margin:0 0 4px;font-size:1.1em;">&#127968; Local pickups</h2>';
         $h .= '<p style="color:#aaa;font-size:13px;margin:0 0 10px;">Customers who collect at the shop. No shipping label; the invoice prints from this list.';
         $acc = FisHotel_Ship_Day_Paperwork::static_file( FisHotel_Ship_Day_Paperwork::settings()['acclimation_id'] );
@@ -479,8 +527,9 @@ class FisHotel_Pickup_Admin {
         }
         $h .= '</p>';
         $h .= '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:0 0 10px;">';
-        $h .= '<button type="button" class="fh-pu-paperwork" data-day="' . esc_attr( $today ) . '" style="' . $btn . '">Print paperwork for today&rsquo;s pickups</button>';
-        $h .= '<button type="button" class="fh-pu-paperwork" data-day="' . esc_attr( $tomorrow ) . '" style="' . $btn . '">Print paperwork for tomorrow&rsquo;s pickups</button>';
+        $h .= '<button type="button" class="fh-pu-paperwork" data-day="' . esc_attr( $today ) . '" style="' . $btn . '">Print paperwork for today&rsquo;s pickups (' . self::waiting_count( $orders, $today ) . ')</button>';
+        $name = $next === $tomorrow ? 'tomorrow' : FisHotel_Pickup::day_label( $next, ( $next <= FisHotel_Holidays::add_days( $today, 6 ) ? 'l' : 'D, M j' ) );
+        $h .= '<button type="button" class="fh-pu-paperwork" data-day="' . esc_attr( $next ) . '" style="' . $btn . '">Print paperwork for ' . esc_html( $name ) . '&rsquo;s pickups (' . self::waiting_count( $orders, $next ) . ')</button>';
         $h .= '</div>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:0 0 10px;">Each paid pickup of the day once, oldest first: its invoice and an acclimation sheet, in one file for the Brother printer, sent the same way as Ship Day&rsquo;s paperwork. A pickup with no day or not paid yet is left out.</p>';
         $h .= '<div id="fh-pu-paperwork-status" style="display:none;margin:4px 0 10px;font-size:13px;color:#ddd;"></div>';
@@ -568,7 +617,7 @@ class FisHotel_Pickup_Admin {
                 'key'    => 'pickups',
                 'group'  => FisHotel_Ship_Day_Today_Line::GROUP,
                 'url'    => $url,
-                'text'   => 'Customer coming today: ' . $n . ' local pickup' . ( 1 === $n ? '' : 's' ) . ' · ' . $fish . ' fish' . ( $collected ? ' · ' . $collected . ' collected' : '' ),
+                'text'   => ( $n > 1 ? 'Customers' : 'Customer' ) . ' coming today: ' . $n . ' local pickup' . ( 1 === $n ? '' : 's' ) . ' · ' . $fish . ' fish' . ( $collected ? ' · ' . $collected . ' collected' : '' ),
                 'detail' => '',
                 'count'  => $n,
                 'tone'   => $n > 0 ? 'todo' : 'done',
@@ -608,7 +657,7 @@ class FisHotel_Pickup_Admin {
         }
         $d    = FisHotel_Pickup::date( $order );
         $text = '' !== $d ? 'PICKUP ' . FisHotel_Pickup::day_label( $d, 'D, M j' ) : 'PICKUP — no day';
-        echo '<span class="fh-pickup-badge" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:3px;background:#2e7d32;color:#fff;font-size:11px;font-weight:700;">' . esc_html( $text ) . '</span>';
+        echo '<span class="fh-pickup-badge" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:3px;background:#2e7d32;color:#fff;font-size:11px;font-weight:700;white-space:nowrap;">' . esc_html( $text ) . '</span>';
     }
 
     public static function list_column_legacy( $column, $post_id ) {

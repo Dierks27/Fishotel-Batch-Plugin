@@ -247,6 +247,8 @@ class WC_Order {
     public $ship_lines = []; public $items = []; public $created_via = 'checkout'; public $completed_at = 0;
     public $billing = [ 'first' => 'Robin', 'last' => 'Vale', 'email' => 'robin@example.test', 'phone' => '555-0100' ];
     public $customer_note = ''; public $shipping_total = 0;
+    /** 'auto' = paid once Processing / Completed (as WooCommerce sets it); null = not paid (cash on delivery); or a timestamp */
+    public $date_paid = 'auto';
     public function __construct( $id = 0, $status = 'pending', array $meta = [] ) {
         $this->id = $id; $this->status = $status; $this->meta = $meta;
         if ( $id ) { $GLOBALS['fh_t']['orders'][ $id ] = $this; }
@@ -278,6 +280,17 @@ class WC_Order {
     public function get_shipping_total() { return $this->shipping_total; }
     public function get_edit_order_url() { return admin_url( 'post.php?post=' . $this->id . '&action=edit' ); }
     public function get_date_completed() { return $this->completed_at ? new DateTimeImmutable( '@' . $this->completed_at ) : null; }
+    public function get_date_paid() {
+        if ( 'auto' === $this->date_paid ) {
+            return in_array( $this->status, [ 'processing', 'completed' ], true ) ? new DateTimeImmutable( '@1764590400' ) : null;
+        }
+        return $this->date_paid ? new DateTimeImmutable( '@' . (int) $this->date_paid ) : null;
+    }
+}
+/** WooCommerce's order-screen messages (shown at the top on the next load). */
+class WC_Admin_Meta_Boxes {
+    public static $errors = [];
+    public static function add_error( $text ) { self::$errors[] = $text; }
 }
 class FH_T_Session {
     public $data = [];

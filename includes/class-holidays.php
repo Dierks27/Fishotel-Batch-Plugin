@@ -76,9 +76,9 @@ class FisHotel_Holidays {
             'labor_day'              => [ 'label' => 'Labor Day', 'when' => 'first Monday of September', 'rule' => [ 'nth', 9, 1, 1 ], 'sunday_to_monday' => false, 'ups_closed' => true, 'default' => true ],
             'thanksgiving'           => [ 'label' => 'Thanksgiving Day', 'when' => 'fourth Thursday of November', 'rule' => [ 'nth', 11, 4, 4 ], 'sunday_to_monday' => false, 'ups_closed' => true, 'default' => true ],
             'day_after_thanksgiving' => [ 'label' => 'Day after Thanksgiving', 'when' => 'a normal UPS day', 'rule' => [ 'nth_plus', 11, 4, 4, 1 ], 'sunday_to_monday' => false, 'ups_closed' => false, 'default' => false ],
-            'christmas_eve'          => [ 'label' => 'Christmas Eve', 'when' => 'December 24 — UPS limited service, no normal pickup', 'rule' => [ 'fixed', 12, 24 ], 'sunday_to_monday' => false, 'ups_closed' => true, 'default' => true ],
+            'christmas_eve'          => [ 'label' => 'Christmas Eve', 'when' => 'December 24 — UPS limited service, no regular UPS collection', 'rule' => [ 'fixed', 12, 24 ], 'sunday_to_monday' => false, 'ups_closed' => true, 'default' => true ],
             'christmas_day'          => [ 'label' => 'Christmas Day', 'when' => 'December 25', 'rule' => [ 'fixed', 12, 25 ], 'sunday_to_monday' => true, 'ups_closed' => true, 'default' => true ],
-            'new_years_eve'          => [ 'label' => 'New Year\'s Eve', 'when' => 'December 31 — UPS limited service, no normal pickup', 'rule' => [ 'fixed', 12, 31 ], 'sunday_to_monday' => false, 'ups_closed' => true, 'default' => true ],
+            'new_years_eve'          => [ 'label' => 'New Year\'s Eve', 'when' => 'December 31 — UPS limited service, no regular UPS collection', 'rule' => [ 'fixed', 12, 31 ], 'sunday_to_monday' => false, 'ups_closed' => true, 'default' => true ],
         ];
     }
 
@@ -535,7 +535,7 @@ class FisHotel_Holidays {
                 . esc_html( $def['label'] ) . ' <span style="color:#888;font-size:12px;">(' . esc_html( $def['when'] ) . ') — next: ' . esc_html( self::short_label( $next ) . ', ' . substr( $next, 0, 4 ) ) . '</span></label>';
         }
         $h .= '</div>';
-        $h .= '<label style="color:#ddd;font-size:13px;display:flex;align-items:center;gap:6px;margin:0 0 4px 22px;"><input type="checkbox" name="holidays_day_after" value="1"' . ( $s['day_after'] ? ' checked' : '' ) . '> Also close delivery the day after a UPS no-pickup day (the box could not leave)</label>';
+        $h .= '<label style="color:#ddd;font-size:13px;display:flex;align-items:center;gap:6px;margin:0 0 4px 22px;"><input type="checkbox" name="holidays_day_after" value="1"' . ( $s['day_after'] ? ' checked' : '' ) . '> Also close delivery the day after a day UPS does not collect (the box could not leave)</label>';
         $h .= '<small style="display:block;margin:0 0 10px 22px;color:#aaa;">Delivery only: the shop is open, so a local pickup on that day is still possible.</small>';
 
         $rows = self::window_rows( $s, self::blocked_raw(), $today, $ahead );

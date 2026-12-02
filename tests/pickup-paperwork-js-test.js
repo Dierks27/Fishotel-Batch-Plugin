@@ -92,6 +92,14 @@ async function pdf(size) {
     check('a Ship Day plan still says "Nothing to print on the RX106HD"', out2.warnings.some(function (w) { return /RX106HD/.test(w); }));
     check('bindPickups is exported', typeof paper.bindPickups === 'function');
 
+    // Review (owner and customer eyes), finding 12: the pickups' Print Watcher box said "the two files".
+    var pw = require(path.join(__dirname, '..', 'assists', 'ship-day', 'print-watcher.js'));
+    var one = pw.words({ single: true });
+    check('the pickups\' Print Watcher box speaks of one file, for the Brother', /the file/.test(one.intro) && /Brother/.test(one.intro) && !/two files/.test(one.intro + one.waiting), JSON.stringify(one));
+    check('Ship Day\'s own box still speaks of the two files', /two files/.test(pw.words().intro) && /two files/.test(pw.words().waiting));
+    var src = require('fs').readFileSync(path.join(__dirname, '..', 'assists', 'ship-day', 'paperwork.js'), 'utf8');
+    check('the pickups panel mounts its box with { single: true }; Ship Day\'s mount is unchanged', /mount\(win, sendEl, \{ single: true \}\)/.test(src) && /mount\(win, sendEl\);/.test(src));
+
     console.log('\n' + passes + ' passed, ' + failures + ' failed.');
     process.exit(failures ? 1 : 0);
 }()).catch(function (e) {

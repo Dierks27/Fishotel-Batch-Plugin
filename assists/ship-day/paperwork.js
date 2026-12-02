@@ -845,7 +845,7 @@
         var watcher = null;
         try {
             if (sendEl && win.FisHotelPrintWatcher) {
-                watcher = win.FisHotelPrintWatcher.mount(win, sendEl);
+                watcher = win.FisHotelPrintWatcher.mount(win, sendEl, { single: true }); // one file, for the Brother
             }
         } catch (e) {
             watcher = null;

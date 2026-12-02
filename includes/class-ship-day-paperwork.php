@@ -583,14 +583,19 @@ class FisHotel_Ship_Day_Paperwork {
             if ( ! $o || ! FisHotel_Pickup::handles( $o ) ) {
                 return new WP_Error( 'fishotel_pickup_not', 'Order #' . $order_id . ' is not a local pickup.' );
             }
+            if ( ! FisHotel_Pickup::is_paid( $o ) ) {
+                return new WP_Error( 'fishotel_pickup_unpaid', 'Order #' . $o->get_order_number() . ' is not paid yet — its invoice is printed once it is paid.' );
+            }
             $orders = [ $o ];
-        } elseif ( FisHotel_Delivery_Rules::is_ymd( $day ) ) {
+        } elseif ( ! FisHotel_Delivery_Rules::is_ymd( $day ) ) {
+            return new WP_Error( 'fishotel_pickup_day', 'That is not a pickup day.' );
+        } else {
             $found = FisHotel_Order_Meta::query( [ 'status' => [ 'processing', 'on-hold' ], 'limit' => -1 ], [ [ 'key' => FisHotel_Pickup::META, 'value' => '1', 'compare' => '=' ] ] );
             foreach ( $found as $o ) {
                 if ( FisHotel_Pickup::date( $o ) !== $day ) {
                     continue;
                 }
-                if ( 'processing' !== $o->get_status() ) {
+                if ( 'processing' !== $o->get_status() || ! FisHotel_Pickup::is_paid( $o ) ) {
                     $warnings[] = 'Order #' . $o->get_order_number() . ': not paid yet — left out.';
                     continue;
                 }
@@ -657,7 +662,7 @@ class FisHotel_Ship_Day_Paperwork {
         $now  = function_exists( 'current_time' ) ? current_time( 'mysql' ) : gmdate( 'Y-m-d H:i:s' );
         foreach ( array_unique( array_map( 'intval', $ids ) ) as $id ) {
             $o = $id > 0 ? FisHotel_Order_Meta::order( $id ) : null;
-            if ( ! $o || ! class_exists( 'FisHotel_Pickup' ) || '1' !== (string) $o->get_meta( FisHotel_Pickup::META ) || ! in_array( $o->get_status(), [ 'processing', 'completed' ], true ) ) {
+            if ( ! $o || ! class_exists( 'FisHotel_Pickup' ) || '1' !== (string) $o->get_meta( FisHotel_Pickup::META ) || ! FisHotel_Pickup::is_paid( $o ) ) {
                 continue;
             }
             FisHotel_Order_Meta::update( $o, FisHotel_Pickup::META_PRINTED, $now );

@@ -61,8 +61,12 @@ class FisHotel_Pickup {
     const DEFAULT_HOURS  = '10 AM to 4 PM';
     const DEFAULT_STATES = [ 'MN', 'WI', 'SD', 'ND', 'IA' ];
 
-    const LINE_LATE = 'Running late or can\'t make it? Reply to this e-mail and we will move your day. Your fish stay in their tank until you come.';
-    const LINE_UNPAID = 'The address is sent as soon as your payment is received.';
+    /** The fixed closing line: in an e-mail, and on a web page (where there is no "this e-mail"). True for every cart. */
+    const LINE_LATE      = 'Running late or can\'t make it? Reply to this e-mail and we will move your day. We keep your order here until you come.';
+    const LINE_LATE_PAGE = 'Running late or can\'t make it? Reply to your order e-mail or contact us and we will move your day. We keep your order here until you come.';
+    const LINE_UNPAID    = 'The address is sent as soon as your payment is received.';
+    const LINE_PICKED_UP = 'Local pickup — picked up. Thank you for coming by!';
+    const LINE_CANCELLED = 'This pickup was cancelled — there is nothing to collect.';
     const NOT_AVAILABLE = 'Local pickup is not available for this order. Shipping has been selected instead — please check the total and choose a delivery date.';
 
     /** @var bool|null forced by a test */
@@ -252,6 +256,20 @@ class FisHotel_Pickup {
         return self::enabled() && self::theme_ready() && self::line_is_pickup( $order );
     }
 
+    /**
+     * Money has arrived: Processing or Completed AND WooCommerce has a payment date. Cash on delivery
+     * ("Pay at pickup") puts an order in Processing with no payment date: not paid (review: checkout,
+     * finding 2). WooCommerce sets the date for a real payment, a $0 order, and when staff set an order
+     * Processing or Completed by hand.
+     */
+    public static function is_paid( $order ) {
+        $order = self::as_order( $order );
+        if ( ! $order || ! in_array( (string) $order->get_status(), [ 'processing', 'completed' ], true ) ) {
+            return false;
+        }
+        return ! method_exists( $order, 'get_date_paid' ) || null !== $order->get_date_paid();
+    }
+
     /** The pickup day (YYYY-MM-DD) or ''. */
     public static function date( $order ) {
         $order = self::as_order( $order );
@@ -367,6 +385,11 @@ class FisHotel_Pickup {
         return is_object( $o ) && method_exists( $o, 'get_id' ) ? $o : null;
     }
 
+    /** The destination is one of the pickup states (the only place an open-order look-up or the calendar is worth asking). */
+    private static function in_region( array $dest ) {
+        return 'US' === strtoupper( (string) ( $dest['country'] ?? '' ) ) && in_array( strtoupper( trim( (string) ( $dest['state'] ?? '' ) ) ), self::states(), true );
+    }
+
     /** decide()'s facts for one WooCommerce shipping package. */
     public static function facts_for_package( array $package ) {
         $rates = isset( $package['rates'] ) && is_array( $package['rates'] ) ? $package['rates'] : [];
@@ -392,8 +415,8 @@ class FisHotel_Pickup {
             'inherited_date' => '',
             'open_days'      => false,
         ];
-        if ( ! $f['enabled'] || ! $f['theme_ready'] ) {
-            return $f; // nothing else is asked while it cannot be offered
+        if ( ! $f['enabled'] || ! $f['theme_ready'] || ! $f['classic'] || ! self::in_region( $dest ) ) {
+            return $f; // nothing else is asked while it cannot be offered (decide() says why)
         }
         $f['supplier_item'] = self::supplier_item( isset( $package['contents'] ) && is_array( $package['contents'] ) ? $package['contents'] : [] );
         $host               = self::host_order( $dest );
@@ -427,18 +450,25 @@ class FisHotel_Pickup {
             if ( ! is_array( $package ) ) {
                 continue;
             }
-            $package['fishotel_pickup_packages'] = $count;
-            $dest  = isset( $package['destination'] ) && is_array( $package['destination'] ) ? $package['destination'] : [];
-            $ready = self::theme_ready();
-            $host  = $ready ? self::host_order( $dest ) : null;
+            $dest    = isset( $package['destination'] ) && is_array( $package['destination'] ) ? $package['destination'] : [];
+            $ready   = self::theme_ready();
+            $classic = self::is_classic();
+            // Only a classic request in one of the five states can be offered pickup: only then is the
+            // theme's open-order scan or the calendar asked (review: nothing else changed, finding 5).
+            $ask  = $ready && $classic && self::in_region( $dest );
+            $host = $ask ? self::host_order( $dest ) : null;
             $packages[ $i ]['fishotel_pickup_packages'] = $count;
             $packages[ $i ]['fishotel_pickup']          = substr( md5( fishotel_pickup_json( [
-                'on'     => 1,
-                'states' => self::states(),
-                'ready'  => $ready,
-                'host'   => $host ? (int) $host->get_id() : 0,
-                'days'   => $ready ? null !== self::rules()->next_available() : false,
-                'today'  => FisHotel_Delivery_Rules::clock_now()->format( 'Y-m-d' ),
+                'on'      => 1,
+                'states'  => self::states(),
+                'ready'   => $ready,
+                // A Store API request (block checkout, express buttons) must not reuse the rates a classic
+                // page stored in the session, or it is offered our pickup rate (review: checkout, finding 1).
+                'classic' => $classic,
+                'state'   => strtoupper( (string) ( $dest['country'] ?? '' ) . ':' . (string) ( $dest['state'] ?? '' ) ),
+                'host'    => $host ? (int) $host->get_id() : 0,
+                'days'    => $ask ? null !== self::rules()->next_available() : false,
+                'today'   => FisHotel_Delivery_Rules::clock_now()->format( 'Y-m-d' ),
             ] ) ), 0, 12 );
         }
         return $packages;
@@ -530,14 +560,26 @@ class FisHotel_Pickup {
             'line'       => $d['line'],
             'pickup'     => $offered && self::chosen_is_pickup(),
             'ship_value' => $ship,
+            'ship_label' => '' !== $ship ? self::rate_label_html( $rates[ $ship ] ) : '',
         ];
+    }
+
+    /** "UPS Next Day Air: $59.99" for "Ship to me" (WooCommerce's own label, taxes as the shop shows them), as safe HTML. */
+    private static function rate_label_html( $rate ) {
+        if ( ! is_object( $rate ) || ! method_exists( $rate, 'get_label' ) ) {
+            return '';
+        }
+        if ( function_exists( 'wc_cart_totals_shipping_method_label' ) ) {
+            return wp_kses_post( wc_cart_totals_shipping_method_label( $rate ) );
+        }
+        return esc_html( (string) $rate->get_label() ) . ': ' . wp_kses_post( wc_price( (float) $rate->get_cost() ) );
     }
 
     /** The two radio buttons (shipping_method[0]) and the line under them. */
     public static function choice_html( array $state ) {
         $town  = self::town();
         $h     = '<div class="fh-pickup-choice" style="margin:0 0 12px;">';
-        $h    .= '<p style="margin:0 0 6px;"><label for="fh-pickup-ship"><input type="radio" id="fh-pickup-ship" class="shipping_method" name="shipping_method[0]" data-index="0" value="' . esc_attr( $state['ship_value'] ) . '"' . ( $state['pickup'] ? '' : ' checked="checked"' ) . '> Ship to me</label></p>';
+        $h    .= '<p style="margin:0 0 6px;"><label for="fh-pickup-ship"><input type="radio" id="fh-pickup-ship" class="shipping_method" name="shipping_method[0]" data-index="0" value="' . esc_attr( $state['ship_value'] ) . '"' . ( $state['pickup'] ? '' : ' checked="checked"' ) . '> Ship to me' . ( ! empty( $state['ship_label'] ) ? ' — ' . $state['ship_label'] : '' ) . '</label></p>';
         $h    .= '<p style="margin:0;"><label for="fh-pickup-collect"><input type="radio" id="fh-pickup-collect" class="shipping_method" name="shipping_method[0]" data-index="0" value="' . esc_attr( self::RATE_ID ) . '"' . ( $state['pickup'] ? ' checked="checked"' : '' ) . '> '
             . esc_html( '' !== $town ? 'Local pickup in ' . $town . ' — free' : 'Local pickup — free' ) . '</label></p>';
         $h    .= '</div>';
@@ -612,6 +654,7 @@ class FisHotel_Pickup {
 
     /** Admin e-mail for a pickup held for a missing day. */
     public static function hold_missing_date( $order, $context ) {
+        self::write_pickup( $order, '' ); // marked, so it is in the list's "No day chosen" whatever way it came
         $order->set_status( 'on-hold', 'FISHOTEL: Local pickup held automatically — no pickup date. Please contact the customer and set the pickup day before releasing.' );
         $order->save();
         wp_mail(
@@ -659,7 +702,7 @@ class FisHotel_Pickup {
      *
      * @return string[] empty when the order is not a pickup
      */
-    public static function customer_lines( $order, $where = 'page', $email_id = '' ) {
+    public static function customer_lines( $order, $where = 'page', $email_id = '', $partial_refund = false ) {
         if ( ! self::handles( $order ) ) {
             return [];
         }
@@ -672,15 +715,22 @@ class FisHotel_Pickup {
             $lines[] = '' !== $hours ? 'Pickup hours: ' . $hours : 'Agree a time with this customer.';
             return $lines;
         }
-        $completed = 'completed' === $status || 'customer_completed_order' === $email_id;
-        if ( $completed && 'email' === $where ) {
-            return [ 'Local pickup — picked up. Thank you for coming by!' ];
+        // Cancelled, or refunded in full (the refund e-mail is drawn while the order still reads
+        // Processing): nothing about coming and no address. Collected before that: nothing at all.
+        $gone = in_array( $status, [ 'cancelled', 'refunded' ], true ) || 'customer_cancelled_order' === $email_id
+            || ( 'customer_refunded_order' === $email_id && ! $partial_refund );
+        if ( $gone ) {
+            $collected = 'completed' === $status || ( method_exists( $order, 'get_date_completed' ) && null !== $order->get_date_completed() );
+            return $collected ? [] : [ self::LINE_CANCELLED ];
+        }
+        if ( 'completed' === $status || 'customer_completed_order' === $email_id ) {
+            return [ self::LINE_PICKED_UP ];
         }
         $lines = [ 'Local pickup — ' . $day ];
         if ( '' !== $hours ) {
             $lines[] = 'Pickup hours: ' . $hours;
         }
-        $paid = in_array( $status, [ 'processing', 'completed' ], true ) && ! in_array( $email_id, [ 'customer_invoice', 'customer_on_hold_order' ], true );
+        $paid = self::is_paid( $order ) && 'customer_on_hold_order' !== $email_id;
         if ( $paid ) {
             $address = self::address();
             if ( '' !== $address ) {
@@ -693,7 +743,7 @@ class FisHotel_Pickup {
         } else {
             $lines[] = self::LINE_UNPAID;
         }
-        $lines[] = self::LINE_LATE;
+        $lines[] = 'page' === $where ? self::LINE_LATE_PAGE : self::LINE_LATE;
         return $lines;
     }
 
@@ -719,8 +769,9 @@ class FisHotel_Pickup {
 
     /** woocommerce_email_after_order_table, HTML and plain. */
     public static function email_block( $order, $sent_to_admin = false, $plain_text = false, $email = null ) {
-        $id = is_object( $email ) && isset( $email->id ) ? (string) $email->id : '';
-        echo self::render_lines( self::customer_lines( $order, $sent_to_admin ? 'admin_email' : 'email', $id ), (bool) $plain_text ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside
+        $id      = is_object( $email ) && isset( $email->id ) ? (string) $email->id : '';
+        $partial = is_object( $email ) && ! empty( $email->partial_refund );
+        echo self::render_lines( self::customer_lines( $order, $sent_to_admin ? 'admin_email' : 'email', $id, $partial ), (bool) $plain_text ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside
     }
 
     /** The completed e-mail's subject for a pickup ("…is on its way!" otherwise). */
@@ -748,9 +799,13 @@ if ( ! function_exists( 'fishotel_pickup_json' ) ) {
 }
 
 if ( ! function_exists( 'fishotel_is_pickup_order' ) ) {
-    /** The shared contract: is this order a local pickup? (marker, else a pickup shipping line) */
+    /**
+     * The shared contract: is this order a local pickup? The marker always; a bare Local pickup
+     * shipping line only while pickup is switched on and the theme is ready — what Batch itself acts
+     * on (handles()), so the theme and Misc never treat an order as a pickup that Batch ships.
+     */
     function fishotel_is_pickup_order( $order ) {
-        return FisHotel_Pickup::is_pickup( $order );
+        return FisHotel_Pickup::handles( $order );
     }
 }
 

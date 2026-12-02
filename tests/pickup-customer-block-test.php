@@ -14,13 +14,15 @@ if ( 'cli' !== PHP_SAPI ) {
 require __DIR__ . '/lib/pickup-stubs.php';
 fh_t_load( [ 'class-us-dates.php', 'class-delivery-rules.php', 'class-order-meta.php', 'class-holidays.php', 'class-pickup.php' ] );
 
-$late = 'Running late or can\'t make it? Reply to this e-mail and we will move your day. Your fish stay in their tank until you come.';
+$late      = 'Running late or can\'t make it? Reply to this e-mail and we will move your day. We keep your order here until you come.';
+$late_page = 'Running late or can\'t make it? Reply to your order e-mail or contact us and we will move your day. We keep your order here until you come.';
 fh_t_world();
 $o = new WC_Order( 5012, 'processing', [ '_fishotel_pickup' => '1', '_fishotel_pickup_date' => '2026-12-04' ] );
 
 section( 'Paid (Processing): day, hours, address, notes' );
-same( 'order page', [ 'Local pickup — Friday, December 4, 2026', 'Pickup hours: 10 AM to 4 PM', 'Address: 12 Example Lane, Maple Hollow, MN 55000', 'Ring the side bell.', $late ], FisHotel_Pickup::customer_lines( $o, 'page' ) );
-same( 'processing e-mail', FisHotel_Pickup::customer_lines( $o, 'page' ), FisHotel_Pickup::customer_lines( $o, 'email', 'customer_processing_order' ) );
+same( 'order page (a web page: "your order e-mail", no "this e-mail")', [ 'Local pickup — Friday, December 4, 2026', 'Pickup hours: 10 AM to 4 PM', 'Address: 12 Example Lane, Maple Hollow, MN 55000', 'Ring the side bell.', $late_page ], FisHotel_Pickup::customer_lines( $o, 'page' ) );
+same( 'processing e-mail', [ 'Local pickup — Friday, December 4, 2026', 'Pickup hours: 10 AM to 4 PM', 'Address: 12 Example Lane, Maple Hollow, MN 55000', 'Ring the side bell.', $late ], FisHotel_Pickup::customer_lines( $o, 'email', 'customer_processing_order' ) );
+check( 'no line promises fish to a cart that may have none', ! preg_grep( '/fish/i', FisHotel_Pickup::customer_lines( $o, 'email', 'customer_processing_order' ) ) );
 ob_start();
 FisHotel_Pickup::email_block( $o, false, true, (object) [ 'id' => 'customer_processing_order' ] );
 $plain = ob_get_clean();
@@ -34,15 +36,57 @@ section( 'Not paid: no address, "as soon as your payment is received"' );
 foreach ( [ 'on-hold', 'pending' ] as $st ) {
     $o->status = $st;
     $lines     = FisHotel_Pickup::customer_lines( $o, 'page' );
-    same( "$st", [ 'Local pickup — Friday, December 4, 2026', 'Pickup hours: 10 AM to 4 PM', 'The address is sent as soon as your payment is received.', $late ], $lines );
+    same( "$st", [ 'Local pickup — Friday, December 4, 2026', 'Pickup hours: 10 AM to 4 PM', 'The address is sent as soon as your payment is received.', $late_page ], $lines );
 }
+$o->status = 'on-hold';
+same( 'the invoice e-mail of an unpaid order carries no address', false, (bool) preg_grep( '/Example Lane/', FisHotel_Pickup::customer_lines( $o, 'email', 'customer_invoice' ) ) );
 $o->status = 'processing';
-same( 'the invoice e-mail never carries the address', false, (bool) preg_grep( '/Example Lane/', FisHotel_Pickup::customer_lines( $o, 'email', 'customer_invoice' ) ) );
+check( '"Send order details to customer" on a PAID pickup carries the address (review: it said "after payment")', (bool) preg_grep( '/Example Lane/', FisHotel_Pickup::customer_lines( $o, 'email', 'customer_invoice' ) ) );
+check( '... and not "as soon as your payment is received"', ! preg_grep( '/payment is received/', FisHotel_Pickup::customer_lines( $o, 'email', 'customer_invoice' ) ) );
+
+section( 'Cash on delivery ("Pay at pickup"): Processing but nothing paid — no address' );
+$cod = new WC_Order( 5020, 'processing', [ '_fishotel_pickup' => '1', '_fishotel_pickup_date' => '2026-12-04' ] );
+$cod->date_paid = null;
+foreach ( [ [ 'page', '' ], [ 'email', 'customer_processing_order' ], [ 'email', 'customer_invoice' ], [ 'email', 'customer_note' ] ] as $w ) {
+    $lines = FisHotel_Pickup::customer_lines( $cod, $w[0], $w[1] );
+    check( "{$w[0]} {$w[1]}: no street address, no notes", ! preg_grep( '/Example Lane|side bell/', $lines ), json_encode( $lines ) );
+    check( "{$w[0]} {$w[1]}: \"as soon as your payment is received\"", (bool) preg_grep( '/payment is received/', $lines ) );
+}
+same( 'is_paid(): Processing with no payment date', false, FisHotel_Pickup::is_paid( $cod ) );
+$cod->date_paid = 1764600000;
+same( 'is_paid(): once paid', true, FisHotel_Pickup::is_paid( $cod ) );
+check( '... and the address follows', (bool) preg_grep( '/Example Lane/', FisHotel_Pickup::customer_lines( $cod, 'page' ) ) );
+same( 'is_paid(): On hold is never paid', false, FisHotel_Pickup::is_paid( new WC_Order( 5021, 'on-hold' ) ) );
+
+section( 'Cancelled or refunded: nothing about coming, no address' );
+$gone = 'This pickup was cancelled — there is nothing to collect.';
+$r = new WC_Order( 5030, 'processing', [ '_fishotel_pickup' => '1', '_fishotel_pickup_date' => '2026-12-04' ] );
+ob_start();
+FisHotel_Pickup::email_block( $r, false, false, (object) [ 'id' => 'customer_refunded_order', 'partial_refund' => false ] );
+$html = ob_get_clean();
+check( 'the full-refund e-mail (drawn while the order still reads Processing): one line, no address, no "come"', false !== strpos( $html, 'there is nothing to collect' ) && false === strpos( $html, 'Example Lane' ) && false === strpos( $html, 'until you come' ), $html );
+ob_start();
+FisHotel_Pickup::email_block( $r, false, false, (object) [ 'id' => 'customer_refunded_order', 'partial_refund' => true ] );
+check( 'a PARTIAL refund keeps the pickup block (the rest is still collected)', false !== strpos( ob_get_clean(), 'Example Lane' ) );
+same( 'the cancelled e-mail', [ $gone ], FisHotel_Pickup::customer_lines( $r, 'email', 'customer_cancelled_order' ) );
+foreach ( [ 'cancelled', 'refunded' ] as $st ) {
+    $r->status = $st;
+    same( "the account page of a $st pickup", [ $gone ], FisHotel_Pickup::customer_lines( $r, 'page' ) );
+}
+$r->status       = 'refunded';
+$r->completed_at = 1764600000;
+same( 'refunded after it was collected: no pickup lines at all', [], FisHotel_Pickup::customer_lines( $r, 'page' ) );
+$r->status = 'completed';
+same( '... and its refund e-mail', [], FisHotel_Pickup::customer_lines( $r, 'email', 'customer_refunded_order' ) );
+$r->status = 'failed';
+$r->completed_at = 0;
+check( 'a failed payment keeps the day and "as soon as your payment is received" (the customer may retry)', (bool) preg_grep( '/payment is received/', FisHotel_Pickup::customer_lines( $r, 'email', 'customer_failed_order' ) ) );
+same( 'the staff e-mail is unchanged by the status', 'LOCAL PICKUP — Friday, December 4', FisHotel_Pickup::customer_lines( $r, 'admin_email', 'cancelled_order' )[0] );
 
 section( 'Completed' );
 $o->status = 'completed';
 same( 'completed e-mail: picked up, no address', [ 'Local pickup — picked up. Thank you for coming by!' ], FisHotel_Pickup::customer_lines( $o, 'email', 'customer_completed_order' ) );
-check( 'the order page of a completed pickup keeps the address (the customer\'s record)', (bool) preg_grep( '/Example Lane/', FisHotel_Pickup::customer_lines( $o, 'page' ) ) );
+same( 'the account page of a collected pickup: picked up, no address, no "running late"', [ 'Local pickup — picked up. Thank you for coming by!' ], FisHotel_Pickup::customer_lines( $o, 'page' ) );
 same( 'subject', 'Your Test Reef Shop order #5012 was picked up', FisHotel_Pickup::completed_subject( 'Your Test Reef Shop order is on its way!', $o ) );
 same( 'heading', 'Thanks for coming by', FisHotel_Pickup::completed_heading( 'Good things are heading your way!', $o ) );
 

@@ -154,7 +154,7 @@ fh_t_world();
 $p = new WC_Order( 1201, 'processing', [ '_fishotel_pickup' => '1', '_fishotel_pickup_date' => '2026-12-05' ] );
 ob_start();
 FisHotel_Pickup_Admin::list_column( 'fst_ship_date', $p );
-same( 'PICKUP Sat, Dec 5', '<span class="fh-pickup-badge" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:3px;background:#2e7d32;color:#fff;font-size:11px;font-weight:700;">PICKUP Sat, Dec 5</span>', ob_get_clean() );
+same( 'PICKUP Sat, Dec 5', '<span class="fh-pickup-badge" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:3px;background:#2e7d32;color:#fff;font-size:11px;font-weight:700;white-space:nowrap;">PICKUP Sat, Dec 5</span>', ob_get_clean() );
 ob_start();
 FisHotel_Pickup_Admin::list_column( 'fst_ship_date', new WC_Order( 1202, 'processing', [ '_fishotel_pickup' => '1' ] ) );
 check( 'no day', false !== strpos( ob_get_clean(), 'PICKUP — no day' ) );
@@ -167,5 +167,24 @@ same( 'another column: nothing', '', ob_get_clean() );
 ob_start();
 FisHotel_Pickup_Admin::list_column_legacy( 'fst_ship_date', 1201 );
 check( 'the legacy screen passes an id', false !== strpos( ob_get_clean(), 'PICKUP Sat, Dec 5' ) );
+
+section( 'Review fixes: a refused change says why at the top of the screen, not only in a note' );
+fh_t_world();
+WC_Admin_Meta_Boxes::$errors = [];
+$o = new WC_Order( 1301, 'processing', [ '_fishotel_shipping_date' => '2026-12-03', '_fishotel_fulfilled_by_order' => '2000' ] );
+$save( $o, '2026-12-04', true );
+check( 'ticking an order in a combined box: the reason at the top', 1 === count( WC_Admin_Meta_Boxes::$errors ) && false !== strpos( WC_Admin_Meta_Boxes::$errors[0], 'combined box' ), json_encode( WC_Admin_Meta_Boxes::$errors ) );
+WC_Admin_Meta_Boxes::$errors = [];
+$o = new WC_Order( 1302, 'processing', [ '_fishotel_pickup' => '1', '_fishotel_pickup_date' => '2026-12-04' ] );
+$o->ship_lines = [ new FH_T_Ship_Line( 'local_pickup', 'Local pickup' ) ];
+$save( $o, '2026-12-04', false );
+check( 'unticking while the line says Local pickup: the steps at the top', 1 === count( WC_Admin_Meta_Boxes::$errors ) && false !== strpos( WC_Admin_Meta_Boxes::$errors[0], 'replace the Local pickup line' ), json_encode( WC_Admin_Meta_Boxes::$errors ) );
+
+section( 'Review fixes: the orders-list badge does not wrap' );
+fh_t_world();
+$o = new WC_Order( 1303, 'processing', [ '_fishotel_pickup' => '1', '_fishotel_pickup_date' => '2026-12-04' ] );
+ob_start();
+FisHotel_Pickup_Admin::list_column( 'fst_ship_date', $o );
+check( 'white-space:nowrap on the badge', false !== strpos( ob_get_clean(), 'white-space:nowrap' ) );
 
 finish();

@@ -73,6 +73,11 @@ foreach ( $private as $p ) {
     check( "no '$p' in the page", false === strpos( $h, $p ) );
 }
 
+// Review (owner and customer eyes), finding 9: "Ship to me" showed no price once pickup was chosen.
+check( '"Ship to me" names the shipping and its price', false !== strpos( $h, '> Ship to me — UPS Next Day Air: $59.99</label>' ) );
+world( [ 'options' => [ 'fishotel_pickup_town' => '<b>Maple</b> "Hollow"' ] ] );
+check( 'the town is escaped', false !== strpos( field( $host ), 'Local pickup in &lt;b&gt;Maple&lt;/b&gt; &quot;Hollow&quot; — free' ) );
+
 section( 'Pickup chosen' );
 world( [ 'chosen' => 'local_pickup:fishotel' ] );
 $h = field( $host, '2026-12-04' );

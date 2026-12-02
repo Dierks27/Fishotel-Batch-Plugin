@@ -961,6 +961,12 @@ trait FisHotel_WooCommerce {
         // Local pickup (10.39), first: no day = held; a checkout pickup paid when its day
         // has passed (or is inside the notice) = a note and an admin e-mail, no hold.
         if ( class_exists( 'FisHotel_Pickup' ) && FisHotel_Pickup::handles( $order ) ) {
+            if ( '1' !== (string) $order->get_meta( FisHotel_Pickup::META ) ) {
+                // Known only by its line (a side door such as the Store API): marked, as net 1 does,
+                // so it is on the Local pickups list.
+                $order->update_meta_data( FisHotel_Pickup::META, '1' );
+                $order->save_meta_data();
+            }
             $pickup_date = FisHotel_Pickup::date( $order );
             if ( '' === $pickup_date ) {
                 FisHotel_Pickup::hold_missing_date( $order, 'status change' );

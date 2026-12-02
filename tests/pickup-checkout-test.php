@@ -172,5 +172,18 @@ world();
 $o = new WC_Order( 815, 'processing', [ '_fishotel_pickup' => '1', '_fishotel_pickup_date' => '2026-11-30', '_fishotel_shipping_date_checked' => '1' ] );
 $host->fishotel_shipping_date_status_check( 815 );
 same( 'once per order', [], $GLOBALS['fh_t']['mail'] );
+world();
+// Review (checkout and privacy), finding 1: a pickup that arrived by a side door (the Store API) had no marker,
+// so after the one-time tidy it was on no list. Net 2 now writes the marker as net 1 does.
+$o = new WC_Order( 816, 'processing' );
+$o->ship_lines  = [ new FH_T_Ship_Line( 'local_pickup', 'Local pickup' ) ];
+$o->created_via = 'store-api';
+$host->fishotel_shipping_date_status_check( 816 );
+same( 'a pickup known only by its line, no day: held AND marked, so it is in "No day chosen"', [ 'on-hold', '1' ], [ $o->status, (string) $o->get_meta( '_fishotel_pickup' ) ] );
+world();
+$o = new WC_Order( 817, 'processing', [ '_fishotel_pickup_date' => '2026-12-04' ] );
+$o->ship_lines = [ new FH_T_Ship_Line( 'local_pickup', 'Local pickup' ) ];
+$host->fishotel_shipping_date_status_check( 817 );
+same( '... with a day: marked too', '1', (string) $o->get_meta( '_fishotel_pickup' ) );
 
 finish();
