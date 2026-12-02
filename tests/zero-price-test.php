@@ -391,7 +391,7 @@ fh_reset();
 fh_product( 100, [ '_regular_price' => '0', '_price' => '0', '_stock_status' => 'instock' ], 'Zero Test Goby' );       // simple fish, Master Fish linked
 fh_master( 101, 100, '0' );
 fh_product( 102, [ '_regular_price' => '45', '_price' => '45', '_stock_status' => 'instock' ], 'Real Price Test Blenny' );
-fh_product( 103, [ '_stock_status' => 'instock' ], 'Blue Test Tang', 'product', 'publish', 0, [ 74 ] );                 // variable fish in a child of Quarantined Fish
+fh_product( 103, [ '_price' => '0', '_stock_status' => 'instock' ], 'Blue Test Tang', 'product', 'publish', 0, [ 74, 'variable' ] ); // variable fish in a child of Quarantined Fish; WooCommerce copies its cheapest size's price (0) to it — listed once, as the size
 fh_product( 104, [ '_regular_price' => '60', '_sale_price' => '0', '_price' => '0', '_stock_status' => 'instock' ], 'Blue Test Tang - 2-3.5"', 'product_variation', 'publish', 103, [] );
 fh_product( 105, [ '_regular_price' => '0', '_price' => '0', '_stock_status' => 'outofstock' ], 'Blue Test Tang - 5"+', 'product_variation', 'publish', 103, [] );
 fh_product( 106, [ '_regular_price' => '0', '_price' => '0', '_stock_status' => 'instock' ], 'Draft Test Fish', 'product', 'draft' );

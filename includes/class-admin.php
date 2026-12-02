@@ -3072,6 +3072,8 @@ trait FisHotel_Admin {
                 || in_array( $owner, $master_products, true )
                 || ( $qt_terms && has_term( $qt_terms, 'product_cat', $owner ) );
             if ( ! $is_fish ) continue;
+            // A fish with sizes: WooCommerce copies its cheapest size's price onto it; the size is listed.
+            if ( ! $is_variation && has_term( 'variable', 'product_type', $owner ) ) continue;
             $zero = FisHotel_Zero_Price::zero_fields( [ 'regular' => $r->regular, 'sale' => $r->sale, 'price' => $r->price ] );
             if ( ! $zero ) continue;
             $rows[] = [
