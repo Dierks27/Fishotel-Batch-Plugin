@@ -2132,6 +2132,7 @@ trait FisHotel_Admin {
 
 /* WP notices on dark bg */
 .notice { background: #2a2a2a !important; border-color: #555 !important; color: #ddd !important; }
+.notice p, .notice li { color: #ddd !important; }
 .notice a { color: #2986cc !important; }
 .notice-success { border-left-color: #27ae60 !important; }
 .notice-error { border-left-color: #c0392b !important; }

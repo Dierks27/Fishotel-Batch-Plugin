@@ -441,6 +441,9 @@ foreach ( [
 ] as $line ) {
     check( 'main file registers: ' . $line, false !== strpos( $main, $line ) );
 }
+// Batch's dark pages set .notice to light text, but WordPress's ".notice p" rule (#1e1e1e) won, so the
+// words of every notice on a Master Fish screen were dark grey on dark grey (seen on the throwaway site).
+check( 'Batch dark pages: notice text is light (.notice p, .notice li)', false !== strpos( $admin, '.notice p, .notice li { color: #ddd !important; }' ) );
 check( 'the old "floatval( $_POST[\'selling_price\'] ?? 0 )" write is gone', false === strpos( $admin, "floatval( \$_POST['selling_price'] ?? 0 )" ) );
 check( 'the import no longer writes floatval( $price ) straight from the cell', false === strpos( $admin, "update_post_meta( \$sci_to_id[ \$key ], '_selling_price', floatval( \$price ) );" ) );
 // Every write of a product's price from a Master Fish goes through the rule.
