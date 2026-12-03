@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.40 - A fish never goes on sale at $0.00 because its Master Fish has no Selling Price: an empty, 0 or not-a-number Selling Price (Master Fish screen, Import Master Prices, Create Woo Product) leaves the shop product's price as it is and says so on the screen; a real price still copies; "Fish for sale at $0.00" list (also below $0) on the Master Fish Library and Batch HQ
- * Version:           10.40
+ * Description:       v10.41 - Ready for the FisHotel Misc "One FisHotel menu": the Delivery page's Holidays and Blocked Dates blocks get their own link ids (fishotel-holidays, fishotel-blocked-dates) so "Where is it?" opens them exactly; the Arcade page asks for manage_options like every other Group Orders page, so a Shop Manager no longer sees a Group Orders menu holding only Arcade
+ * Version:           10.41
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
  */
@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'FISHOTEL_VERSION', '10.40' );
+define( 'FISHOTEL_VERSION', '10.41' );
 define( 'FISHOTEL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FISHOTEL_PLUGIN_FILE', __FILE__ );
 

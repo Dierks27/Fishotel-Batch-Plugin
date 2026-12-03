@@ -411,7 +411,7 @@ trait FisHotel_Admin {
                     </table>
 
                     <hr style="border-color:#444;margin:20px 0;">
-                    <h3 style="color:#2986cc;margin:0 0 14px;font-size:1em;text-transform:uppercase;letter-spacing:1px;">&#128683; Blocked Dates</h3>
+                    <h3 id="fishotel-blocked-dates" style="color:#2986cc;margin:0 0 14px;font-size:1em;text-transform:uppercase;letter-spacing:1px;">&#128683; Blocked Dates</h3>
                     <table class="form-table">
                         <tr>
                             <th style="color:#ddd;vertical-align:top;padding-top:10px;">Block Specific Dates</th>
