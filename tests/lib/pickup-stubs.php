@@ -247,6 +247,10 @@ class WC_Order {
     public $ship_lines = []; public $items = []; public $created_via = 'checkout'; public $completed_at = 0;
     public $billing = [ 'first' => 'Robin', 'last' => 'Vale', 'email' => 'robin@example.test', 'phone' => '555-0100' ];
     public $customer_note = ''; public $shipping_total = 0;
+    /** the account the order belongs to (0 = placed without logging in) and what is owed on it */
+    public $customer_id = 0; public $total = 25.00;
+    /** for each note in $notes: true when it went to the customer, false when only staff can read it */
+    public $note_to_customer = [];
     /** 'auto' = paid once Processing / Completed (as WooCommerce sets it); null = not paid (cash on delivery); or a timestamp */
     public $date_paid = 'auto';
     public function __construct( $id = 0, $status = 'pending', array $meta = [] ) {
@@ -257,7 +261,7 @@ class WC_Order {
     public function get_order_number() { return (string) $this->id; }
     public function get_status() { return $this->status; }
     public function has_status( $s ) { return in_array( $this->status, (array) $s, true ); }
-    public function set_status( $s, $note = '' ) { $this->status = $s; if ( '' !== $note ) { $this->notes[] = $note; } }
+    public function set_status( $s, $note = '' ) { $this->status = $s; if ( '' !== $note ) { $this->notes[] = $note; $this->note_to_customer[] = false; } }
     public function update_status( $s, $note = '' ) { $this->set_status( $s, $note ); $this->save(); return true; }
     public function get_meta( $key, $single = true ) { return $this->meta[ $key ] ?? ''; }
     public function meta_exists( $key ) { return array_key_exists( $key, $this->meta ); }
@@ -265,7 +269,12 @@ class WC_Order {
     public function delete_meta_data( $key ) { unset( $this->meta[ $key ] ); }
     public function save_meta_data() { $this->saves++; }
     public function save() { $this->saves++; return $this->id; }
-    public function add_order_note( $note ) { $this->notes[] = $note; }
+    public function add_order_note( $note, $is_customer_note = 0 ) { $this->notes[] = $note; $this->note_to_customer[] = (bool) $is_customer_note; }
+    public function get_customer_id() { return (int) $this->customer_id; }
+    public function get_user_id() { return (int) $this->customer_id; }
+    public function get_total() { return $this->total; }
+    /** As WooCommerce: an order still waits for its payment while Pending payment or Failed with something owed. */
+    public function needs_payment() { return in_array( $this->status, [ 'pending', 'failed' ], true ) && $this->total > 0; }
     public function get_shipping_methods() { return $this->ship_lines; }
     public function get_items( $type = 'line_item' ) { return 'line_item' === $type || [ 'line_item' ] === $type ? $this->items : []; }
     public function get_qty_refunded_for_item( $id ) { return 0; }
@@ -354,6 +363,7 @@ class FST_Shipment {
 $GLOBALS['fh_passes']   = 0;
 $GLOBALS['fh_failures'] = 0;
 function check( $label, $cond, $detail = '' ) {
+    $detail = is_scalar( $detail ) || null === $detail ? (string) $detail : json_encode( $detail );
     if ( $cond ) {
         $GLOBALS['fh_passes']++;
         echo "  ok   - {$label}\n";

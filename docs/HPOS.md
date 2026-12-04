@@ -102,6 +102,13 @@ There is no direct `wp_postmeta` SQL on orders anywhere in the plugin.
 
 A pickup never carries `_fishotel_shipping_date`; every writer deletes the other way's keys.
 
+### (d) The pay page's delivery day (10.40.1) — written through the order object only
+
+| Key | Written by | Read by |
+|-----|------------|---------|
+| `_fishotel_shipping_date` | `FisHotel_Pay_Day::before_pay()` on `woocommerce_before_pay_action`: the day the customer picked on the pay page (or the day of their other open order), `$order->update_meta_data()` + one `save()` with a private note, before WooCommerce takes the payment | every reader of the delivery date |
+| `_fishotel_shipping_date_staff` (YYYY-MM-DD) | `fishotel_shipping_date_admin_save()`: the day staff typed in the order screen's FisHotel Delivery Date box, in the same save as the date; deleted when staff empty the box and when the pay page saves a new day | `FisHotel_Pay_Day::state()` only: a day staff chose is not asked about on the pay page until it has passed |
+
 ## 2. `FisHotel_Order_Meta` (`includes/class-order-meta.php`)
 
 Standalone static class, loaded right after `class-delivery-rules.php`.

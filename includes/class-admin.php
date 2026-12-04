@@ -1674,7 +1674,6 @@ trait FisHotel_Admin {
     public function batch_orders_html() {
         if ( isset( $_GET['updated'] ) ) echo '<div class="notice notice-success is-dismissible"><p>Deposit status updated!</p></div>';
         if ( isset( $_GET['error'] ) ) echo '<div class="notice notice-error is-dismissible"><p>Invalid parameters.</p></div>';
-        if ( isset( $_GET['reset_done'] ) ) echo '<div class="notice notice-warning is-dismissible"><p>Test data reset — wallet balances and deposit flags cleared for ' . intval( $_GET['reset_done'] ) . ' users.</p></div>';
 
         $requests = get_posts( [ 'post_type' => 'fish_request', 'numberposts' => -1, 'orderby' => 'date', 'order' => 'DESC' ] );
 
@@ -1798,13 +1797,9 @@ trait FisHotel_Admin {
             <div class="fishotel-danger-zone">
                 <button class="fishotel-danger-toggle" type="button" id="fishotel-danger-toggle">Danger Zone</button>
                 <div class="fishotel-danger-body" id="fishotel-danger-body">
-                    <p style="color:#e74c3c;font-weight:700;margin-top:0;">Destructive actions — cannot be undone.</p>
-                    <p class="page-description">Clears ALL wallet balances, deposit flags, and deletes ALL fish requests for every user. Use only during testing.</p>
-                    <form method="post" action="<?php echo admin_url( 'admin-post.php' ); ?>" style="display:inline-block;margin-right:12px;">
-                        <input type="hidden" name="action" value="fishotel_reset_test_data">
-                        <?php wp_nonce_field( 'fishotel_reset_test_data' ); ?>
-                        <button type="submit" style="background:#e74c3c;color:#fff;font-weight:700;padding:10px 24px;border:none;border-radius:6px;cursor:pointer;font-size:14px;" onclick="return confirm('RESET ALL wallet balances, deposit flags, and fish requests for every user? This cannot be undone.');">Reset Test Data</button>
-                    </form>
+                    <?php // 10.40.1: the button that cleared every customer's House Account balance and every fish request is gone, and so is the code it ran. What is left only adds made-up requests. ?>
+                    <p style="color:#e74c3c;font-weight:700;margin-top:0;">For testing only. Do not press this on the live shop.</p>
+                    <p class="page-description">Create Test Requests adds 3 made-up fish requests (TestUser_Alpha, TestUser_Bravo, TestUser_Charlie) to the active batch.</p>
                     <form method="post" action="<?php echo admin_url( 'admin-post.php' ); ?>" style="display:inline-block;">
                         <input type="hidden" name="action" value="fishotel_create_test_requests">
                         <?php wp_nonce_field( 'fishotel_create_test_requests' ); ?>

@@ -58,22 +58,6 @@ trait FisHotel_WooCommerce {
         exit;
     }
 
-    public function reset_test_data_handler() {
-        if ( ! current_user_can( 'manage_options' ) || ! wp_verify_nonce( $_POST['_wpnonce'] ?? '', 'fishotel_reset_test_data' ) ) wp_die( 'Security check failed.' );
-
-        $users = get_users();
-        foreach ( $users as $user ) {
-            delete_user_meta( $user->ID, '_fishotel_deposit_balance' );
-            delete_user_meta( $user->ID, '_fishotel_paid_deposits' );
-        }
-
-        $all_requests = get_posts( [ 'post_type' => 'fish_request', 'numberposts' => -1, 'fields' => 'ids' ] );
-        foreach ( $all_requests as $id ) wp_delete_post( $id, true );
-
-        wp_redirect( admin_url( 'admin.php?page=fishotel-batch-orders&updated=1&reset_done=' . count( $users ) ) );
-        exit;
-    }
-
     public function create_test_requests_handler() {
         if ( ! current_user_can( 'manage_options' ) || ! wp_verify_nonce( $_POST['_wpnonce'] ?? '', 'fishotel_create_test_requests' ) ) wp_die( 'Security check failed.' );
 
@@ -995,6 +979,10 @@ trait FisHotel_WooCommerce {
             // day's booked count) and the lead-time/horizon checks (the window has
             // moved on since checkout); only note closed/blocked/invalid dates.
             $this->fishotel_note_shipping_date_rule_break( $order, $shipping_date, 'status change', true );
+            // 10.40.1: paid without the pay form (which asks for a new day) while its day had already passed: staff are told.
+            if ( 'processing' === $order->get_status() && class_exists( 'FisHotel_Pay_Day' ) ) {
+                FisHotel_Pay_Day::note_processing_after_day( $order, (string) $shipping_date );
+            }
             return;
         }
 
@@ -1129,6 +1117,11 @@ trait FisHotel_WooCommerce {
 
         if ( $date ) {
             if ( $date !== $previous ) {
+                // 10.40.1: remember that staff chose this day, so the pay page does not ask the customer to
+                // replace a day the rules would refuse (FisHotel_Pay_Day). Written with the day, in the same save.
+                if ( class_exists( 'FisHotel_Pay_Day' ) ) {
+                    $order->update_meta_data( FisHotel_Pay_Day::META_STAFF, $date );
+                }
                 FisHotel_Order_Meta::update( $order, '_fishotel_shipping_date', $date ); // one save
                 $why = fishotel_delivery_rules()->why_not( $date, null, false );
                 if ( FisHotel_Delivery_Rules::CODE_OK !== $why['code'] ) {
@@ -1139,6 +1132,9 @@ trait FisHotel_WooCommerce {
                 }
             }
         } elseif ( '' !== $previous || FisHotel_Order_Meta::has( $order, '_fishotel_shipping_date' ) ) {
+            if ( class_exists( 'FisHotel_Pay_Day' ) ) {
+                $order->delete_meta_data( FisHotel_Pay_Day::META_STAFF ); // saved by the delete below
+            }
             FisHotel_Order_Meta::delete( $order, '_fishotel_shipping_date' );
         }
     }
