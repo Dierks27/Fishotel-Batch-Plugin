@@ -323,7 +323,9 @@ function WC() {
     }
     return $GLOBALS['fh_t']['wc'];
 }
-function get_current_user_id() { return 0; }
+// Who is logged in: $GLOBALS['fh_t']['user'] (set it after fh_t_world()); 0 or unset = a visitor who is not logged in.
+function get_current_user_id() { return (int) ( $GLOBALS['fh_t']['user'] ?? 0 ); }
+function is_user_logged_in() { return get_current_user_id() > 0; }
 class FH_T_Checkout {
     public $values = [];
     public function get_value( $key ) { return $this->values[ $key ] ?? null; }

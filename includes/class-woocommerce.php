@@ -590,9 +590,13 @@ trait FisHotel_WooCommerce {
     }
 
     /**
-     * The current shopper's open unshipped order, or null. Mirrors the theme's
-     * re-order lock resolution (customer_id for logged-in, billing email for
-     * guests) and honors the unified kill switch. Cached per request.
+     * The logged-in customer's open unshipped order, or null. Mirrors the
+     * theme's re-order lock and honors the unified kill switch. Cached per request.
+     *
+     * 10.40.1: asked for a logged-in customer only, by their account id. A
+     * visitor who is not logged in has no open order here, whatever e-mail is
+     * in the checkout session — an e-mail typed into a form proves nothing —
+     * so they get the ordinary day picker and the ordinary delivery rules.
      */
     private function fishotel_reorder_open_order() {
         if ( defined( 'FISHOTEL_REORDER_CHECKOUT_LOCK_OFF' ) && FISHOTEL_REORDER_CHECKOUT_LOCK_OFF ) {
@@ -603,19 +607,14 @@ trait FisHotel_WooCommerce {
         }
         static $cache = [];
 
-        $uid = get_current_user_id();
-        $key = $uid > 0
-            ? (string) $uid
-            : ( ( function_exists( 'WC' ) && WC()->customer )
-                ? strtolower( trim( (string) WC()->customer->get_billing_email() ) )
-                : '' );
-        if ( '' === $key ) {
+        $uid = is_user_logged_in() ? (int) get_current_user_id() : 0;
+        if ( $uid <= 0 ) {
             return null;
         }
-        if ( ! array_key_exists( $key, $cache ) ) {
-            $cache[ $key ] = fishotel_get_open_unshipped_order_for_customer( $uid > 0 ? $uid : $key );
+        if ( ! array_key_exists( $uid, $cache ) ) {
+            $cache[ $uid ] = fishotel_get_open_unshipped_order_for_customer( $uid );
         }
-        return $cache[ $key ];
+        return $cache[ $uid ];
     }
 
     /** The inherited delivery date (raw stored key) from the open order, or ''. */

@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.40 - A fish never goes on sale at $0.00 because its Master Fish has no Selling Price: an empty, 0 or not-a-number Selling Price (Master Fish screen, Import Master Prices, Create Woo Product) leaves the shop product's price as it is and says so on the screen; a real price still copies; "Fish for sale at $0.00" list (also below $0) on the Master Fish Library and Batch HQ
- * Version:           10.40
+ * Description:       v10.40.1 - A delivery day is taken from a customer's open order only when that customer is logged in: a visitor who is not logged in gets the ordinary day picker and the ordinary delivery rules, whatever e-mail they typed (works with theme 1.34.1)
+ * Version:           10.40.1
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
  */
@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'FISHOTEL_VERSION', '10.40' );
+define( 'FISHOTEL_VERSION', '10.40.1' );
 define( 'FISHOTEL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FISHOTEL_PLUGIN_FILE', __FILE__ );
 
