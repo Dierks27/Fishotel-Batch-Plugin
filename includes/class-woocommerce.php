@@ -617,8 +617,22 @@ trait FisHotel_WooCommerce {
         return $cache[ $uid ];
     }
 
-    /** The inherited delivery date (raw stored key) from the open order, or ''. */
+    /**
+     * The inherited delivery date (raw stored key) from the open order, or ''.
+     *
+     * 10.40.1: the theme (1.34.1) has ONE answer for this — the day the customer's
+     * combined box will keep once the new order has joined it, '' when that day has
+     * passed or the box can take no more orders. It is the day on the theme's card,
+     * so the hidden field, the validators and the card never disagree. Asked for a
+     * logged-in customer only; next to an older theme the day is worked out here as before.
+     */
     private function fishotel_reorder_inherited_date() {
+        if ( class_exists( 'FisHotel_Reorder_Checkout_Lock' ) && method_exists( 'FisHotel_Reorder_Checkout_Lock', 'inherited_delivery_day' ) ) {
+            if ( ( defined( 'FISHOTEL_REORDER_CHECKOUT_LOCK_OFF' ) && FISHOTEL_REORDER_CHECKOUT_LOCK_OFF ) || ! is_user_logged_in() || (int) get_current_user_id() <= 0 ) {
+                return '';
+            }
+            return (string) FisHotel_Reorder_Checkout_Lock::inherited_delivery_day();
+        }
         $order = $this->fishotel_reorder_open_order();
         if ( ! $order instanceof WC_Order ) {
             return '';

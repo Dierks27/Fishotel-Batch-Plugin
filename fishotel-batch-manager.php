@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.40.1 - A delivery day is taken from a customer's open order only when that customer is logged in: a visitor who is not logged in gets the ordinary day picker and the ordinary delivery rules, whatever e-mail they typed (works with theme 1.34.1)
+ * Description:       v10.40.1 - A delivery day is taken from a customer's open order only when that customer is logged in: a visitor who is not logged in gets the ordinary day picker and the ordinary delivery rules, whatever e-mail they typed; for a logged-in customer it is the day their combined box keeps, as the theme gives it (works with theme 1.34.1)
  * Version:           10.40.1
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
