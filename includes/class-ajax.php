@@ -1525,7 +1525,7 @@ trait FisHotel_Ajax {
                 // Missing prices: hold the order so it can't be paid until prices are fixed.
                 // Never mark these processing — the totals are wrong.
                 $order->set_status( 'on-hold' );
-                $note = 'FISHOTEL ALERT: Order held — missing prices for: ' . implode( ', ', $order_missing_labels ) . '. Update product prices and recalculate before releasing.';
+                $note = 'FISHOTEL ALERT: Order held — missing prices for: ' . implode( ', ', $order_missing_labels ) . '. Update product prices and recalculate, then take the order off hold.';
                 $order->add_order_note( $note, false, false );
                 $user       = get_userdata( $uid );
                 $flagged_orders[] = [
@@ -1554,7 +1554,7 @@ trait FisHotel_Ajax {
                 $body .= "• Order #{$f['order_id']} — {$f['customer']}\n";
                 $body .= "  Missing prices: " . implode( ', ', $f['missing'] ) . "\n\n";
             }
-            $body .= "Fix the product prices in WooCommerce, then manually correct and release these orders.\n";
+            $body .= "Fix the product prices in WooCommerce, then correct these orders by hand and take them off hold.\n";
             wp_mail( $admin_email, $subject, $body );
         }
 

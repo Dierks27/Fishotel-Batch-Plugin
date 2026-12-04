@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.40.1 - A delivery day is taken from a customer's open order only when that customer is logged in: a visitor who is not logged in gets the ordinary day picker and the ordinary delivery rules, whatever e-mail they typed; for a logged-in customer it is the day their combined box keeps, as the theme gives it (works with theme 1.34.1); an unpaid order whose delivery day has passed or is no longer offered gets a new day on its pay page before the payment is taken; the test-only button that cleared every House Account balance is removed
+ * Description:       v10.40.1 - A delivery day is taken from a customer's open order only for the logged-in customer, and only a day the shop can still keep: it is the day their combined box keeps, as the theme gives it (works with theme 1.34.1); everybody else gets the ordinary day picker and the ordinary delivery rules; an unpaid order whose delivery day has passed or is no longer offered gets a new day on its pay page before the payment is taken (a group-order invoice order and a day staff arranged are left alone); the test-only "Reset Test Data" button is removed; notes about an order on hold say "take the order off hold"
  * Version:           10.40.1
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager

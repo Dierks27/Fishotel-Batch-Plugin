@@ -23,6 +23,10 @@
 if ( 'cli' !== PHP_SAPI ) {
     exit;
 }
+// The whole re-order lock is a constant: this file runs itself a second time with it set.
+if ( getenv( 'FH_T_LOCK_OFF' ) ) {
+    define( 'FISHOTEL_REORDER_CHECKOUT_LOCK_OFF', true );
+}
 require __DIR__ . '/lib/pickup-stubs.php';
 fh_t_load( [ 'class-us-dates.php', 'class-delivery-rules.php', 'class-order-meta.php', 'class-holidays.php', 'class-pickup.php', 'class-woocommerce.php' ] );
 
@@ -67,6 +71,15 @@ function first_validator( $host, $date ) {
     return $GLOBALS['fh_t']['notices'];
 }
 
+if ( getenv( 'FH_T_LOCK_OFF' ) ) {
+    section( 'The whole re-order lock is switched off (FISHOTEL_REORDER_CHECKOUT_LOCK_OFF)' );
+    at_checkout( 7, '2026-12-04' );
+    same( 'no day is taken from the open order, whatever the theme would hand over', '', $host->fishotel_pickup_inherited_date() );
+    same( 'the theme is not asked for a day', 0, FisHotel_Reorder_Checkout_Lock::$asked );
+    check( 'the ordinary day picker is printed', false !== strpos( field( $host ), '<select name="fishotel_shipping_date"' ) );
+    finish();
+}
+
 section( 'Logged in; the newest open order\'s own day is December 10, the box it will share keeps Friday, December 4' );
 at_checkout( 7, '2026-12-04' );
 same( 'the day taken from the open order is the box\'s day, as the theme gives it', '2026-12-04', $host->fishotel_pickup_inherited_date() );
@@ -87,5 +100,11 @@ same( 'no day is taken from any order', '', $host->fishotel_pickup_inherited_dat
 same( 'the theme was not asked for a day', 0, FisHotel_Reorder_Checkout_Lock::$asked );
 same( 'and no order was looked up', [], $GLOBALS['fh_asked'] );
 check( 'the ordinary day picker is printed', false !== strpos( field( $host ), '<select name="fishotel_shipping_date"' ) );
+
+section( 'The whole re-order lock switched off' );
+$out = [];
+$rc  = 0;
+exec( 'FH_T_LOCK_OFF=1 ' . escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( __FILE__ ) . ' 2>&1', $out, $rc );
+check( 'no day is handed over then (this file run again with the switch set)', 0 === $rc && false !== strpos( implode( "\n", $out ), 'the theme is not asked for a day' ), implode( "\n", array_slice( $out, -6 ) ) );
 
 finish();

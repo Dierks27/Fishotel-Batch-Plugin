@@ -21,14 +21,18 @@
  *                                    taken, so every e-mail names it;
  *   …and the logged-in customer has  no list: the order takes the day those
  *   other open orders to the same    orders keep (the theme's answer,
- *   address (theme 1.34.1)           FisHotel_Fulfillment::day_for_next_order()),
- *                                    because it is packed with them once paid.
+ *   address (theme 1.34.1), and the  FisHotel_Fulfillment::day_for_next_order()),
+ *   shop's notice still allows       because it is packed with them once paid.
+ *   their day                        A day the delivery rules would not offer
+ *                                    today (their box leaves today or tomorrow)
+ *                                    is never promised: the customer picks.
  *
- * Left alone: an order with no saved delivery day (dry goods, a group-order
- * invoice), a local pickup (FisHotel_Pickup has its own late-payment note),
- * an order that is already paid, and a day staff typed on the order screen
- * that has not passed yet (META_STAFF: staff may choose a day the rules
- * would refuse).
+ * Left alone: an order with no saved delivery day (dry goods), a group-order
+ * invoice order (staff arrange its day), a local pickup (FisHotel_Pickup has
+ * its own late-payment note), an order that is already paid, and a day staff
+ * arranged that has not passed yet — typed on the order screen (META_STAFF)
+ * or on an order staff made by hand in wp-admin: staff may choose a day the
+ * rules would refuse.
  *
  * Who is told what: the sentence that names the saved day is printed only
  * inside WooCommerce's own pay form, which WooCommerce shows to the order's
@@ -98,6 +102,9 @@ class FisHotel_Pay_Day {
         if ( '' !== (string) $order->get_meta( FisHotel_Delivery_Rules::META_FULFILLED_BY ) ) {
             return $none; // already in a combined box: the box carries the day
         }
+        if ( 'batch_invoice' === (string) $order->get_meta( '_fishotel_order_type' ) ) {
+            return $none; // a group-order invoice order: staff arrange its day, as every other day check leaves it alone
+        }
         $day = trim( (string) $order->get_meta( self::META_DAY ) );
         if ( '' === $day ) {
             return $none;
@@ -113,7 +120,7 @@ class FisHotel_Pay_Day {
             $day = '';
         } else {
             $passed = strcmp( $day, $rules->today()->format( 'Y-m-d' ) ) < 0;
-            if ( ! $passed && $day === (string) $order->get_meta( self::META_STAFF ) ) {
+            if ( ! $passed && self::staff_arranged( $order, $day ) ) {
                 return $none; // staff chose this day by hand and it can still happen
             }
             $ask = $passed ? self::PASSED : self::GONE;
@@ -130,11 +137,28 @@ class FisHotel_Pay_Day {
     }
 
     /**
+     * True when staff arranged this day: they typed it in the order screen's
+     * FisHotel Delivery Date box (META_STAFF, written from 10.40.1 on), or
+     * the order was made by hand in wp-admin (where only staff can have
+     * typed its day, also before 10.40.1).
+     */
+    private static function staff_arranged( $order, $day ) {
+        if ( (string) $day === (string) $order->get_meta( self::META_STAFF ) ) {
+            return true;
+        }
+        return method_exists( $order, 'get_created_via' ) && 'admin' === (string) $order->get_created_via();
+    }
+
+    /**
      * The day this order takes from the same customer's other open orders
      * to the same address — the theme puts a paid order in the box they
      * share, and that box keeps this day. '' when the theme has no such
-     * answer, combining is switched off, there is no such order, or that
-     * day has passed too. Only ever asked for the logged-in customer's own order.
+     * answer, combining is switched off, there is no such order, or the
+     * delivery rules would not offer that day today (it has passed, it is
+     * inside the notice — the box leaves today or tomorrow —, blocked, or a
+     * closed weekday): a day the shop cannot keep is never promised. A day
+     * that is only fully booked is taken: the order goes in a box that is
+     * already counted. Only ever asked for the logged-in customer's own order.
      */
     private static function join_day( $order ) {
         if ( ! class_exists( 'FisHotel_Fulfillment' ) || ! method_exists( 'FisHotel_Fulfillment', 'day_for_next_order' ) ) {
@@ -148,10 +172,11 @@ class FisHotel_Pay_Day {
         } catch ( \Throwable $e ) {
             return '';
         }
-        if ( ! FisHotel_Delivery_Rules::is_ymd( $day ) || strcmp( $day, fishotel_delivery_rules()->today()->format( 'Y-m-d' ) ) < 0 ) {
+        if ( ! FisHotel_Delivery_Rules::is_ymd( $day ) ) {
             return '';
         }
-        return $day;
+        $why = fishotel_delivery_rules()->why_not( $day, null, false ); // false = the daily cap does not count here
+        return FisHotel_Delivery_Rules::CODE_OK === $why['code'] ? $day : '';
     }
 
     /** The days the checkout would offer right now: [ 'YYYY-MM-DD' => 'Thursday, December 3, 2026' ]. */
@@ -208,10 +233,10 @@ class FisHotel_Pay_Day {
     /** The first sentence: what is wrong with the saved day ('' when it cannot be read). */
     private static function sentence( array $state ) {
         if ( self::PASSED === $state['ask'] ) {
-            return sprintf( 'The delivery day you picked, %s, has passed.', self::words( $state['day'] ) );
+            return sprintf( 'The delivery day on this order, %s, has passed.', self::words( $state['day'] ) );
         }
         if ( self::GONE === $state['ask'] ) {
-            return sprintf( 'The delivery day you picked, %s, is no longer available.', self::words( $state['day'] ) );
+            return sprintf( 'The delivery day on this order, %s, is no longer available.', self::words( $state['day'] ) );
         }
         return '';
     }
@@ -287,10 +312,15 @@ class FisHotel_Pay_Day {
         $rules = fishotel_delivery_rules();
         $why   = $rules->why_not( $posted );
         if ( FisHotel_Delivery_Rules::CODE_OK !== $why['code'] ) {
-            // About the day that was just sent, never about the day saved on the order.
-            $text = FisHotel_Delivery_Rules::CODE_FULL === $why['code']
-                ? $rules->format_label( $posted ) . ' is fully booked.'
-                : $why['message'];
+            // About the day that was just sent, never about the day saved on the order —
+            // and it names no other day (the list on the page holds the days on offer).
+            if ( FisHotel_Delivery_Rules::CODE_INVALID === $why['code'] || ! FisHotel_Delivery_Rules::is_ymd( $posted ) ) {
+                $text = 'That is not a delivery day.';
+            } elseif ( FisHotel_Delivery_Rules::CODE_FULL === $why['code'] ) {
+                $text = $rules->format_label( $posted ) . ' is fully booked.';
+            } else {
+                $text = $rules->format_label( $posted ) . ' is not a day we can deliver on.';
+            }
             wc_add_notice( $text . ' Please pick another day.', 'error' );
             return;
         }

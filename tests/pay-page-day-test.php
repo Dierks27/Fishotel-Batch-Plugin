@@ -36,16 +36,29 @@ class FH_T_Host {
 $host = new FH_T_Host();
 
 /** The theme (1.34.1): the day a customer's open orders to this order's address will keep once it has joined them. */
-class FisHotel_Fulfillment {
-    public static $day   = '';
-    public static $asked = [];
-    public static function day_for_next_order( $order ) {
-        self::$asked[] = $order->get_id();
-        return self::$day;
+if ( getenv( 'FH_T_OLDER_THEME' ) ) {
+    /** A theme from before 1.34.1: the class is there, the answer is not. */
+    class FisHotel_Fulfillment {
+        public static $day   = '';
+        public static $asked = [];
+        public static $fails = false;
+    }
+} else {
+    class FisHotel_Fulfillment {
+        public static $day   = '';
+        public static $asked = [];
+        public static $fails = false;
+        public static function day_for_next_order( $order ) {
+            self::$asked[] = $order->get_id();
+            if ( self::$fails ) {
+                throw new RuntimeException( 'the theme failed' );
+            }
+            return self::$day;
+        }
     }
 }
 
-const SENTENCE_PASSED = 'The delivery day you picked, Tuesday, November 24, 2026, has passed. Please pick a new one.';
+const SENTENCE_PASSED = 'The delivery day on this order, Tuesday, November 24, 2026, has passed. Please pick a new one.';
 
 /**
  * The pay page on Tuesday, December 1, 2026: delivery days Tuesday to
@@ -58,6 +71,7 @@ function pay_page_world( array $options = [], $user = 0 ) {
     $GLOBALS['fh_t']['user']     = (int) $user;
     FisHotel_Fulfillment::$day   = '';
     FisHotel_Fulfillment::$asked = [];
+    FisHotel_Fulfillment::$fails = false;
     FisHotel_Delivery_Rules::register_hooks();
     if ( class_exists( 'FisHotel_Pay_Day' ) ) {
         FisHotel_Pay_Day::register();
@@ -96,6 +110,17 @@ function has( $text, $needle ) { return false !== strpos( (string) $text, $needl
 function option_days( $html ) {
     preg_match_all( '/<option value="(\d{4}-\d{2}-\d{2})"/', (string) $html, $m );
     return $m[1];
+}
+
+if ( getenv( 'FH_T_OLDER_THEME' ) ) {
+    section( 'Beside a theme from before 1.34.1 (it cannot say which day the other open orders keep)' );
+    pay_page_world( [], 41 );
+    FisHotel_Fulfillment::$day = '2026-12-10';
+    $o    = unpaid_order( 7340, '2026-11-24', 41 );
+    $html = pay_block( $o );
+    check( 'the pay page still works: the customer picks a day', has( $html, SENTENCE_PASSED ) && has( $html, '<select' ), $html );
+    same( 'paying with a picked day goes ahead', [ [], '2026-12-03' ], [ press_pay( $o, [ 'fishotel_pay_day' => '2026-12-03' ] ), day_of( $o ) ] );
+    finish();
 }
 
 section( 'An unpaid order whose delivery day (Tuesday, November 24) has passed' );
@@ -176,7 +201,7 @@ $o = new WC_Order( 7307, 'pending', [ '_fishotel_pickup' => '1', '_fishotel_pick
 same( 'even a pickup that still carries an old delivery day is not asked for a delivery day', [ '', [], '2026-11-24' ], [ pay_block( $o ), press_pay( $o, [ 'fishotel_pay_day' => '2026-12-03' ] ), day_of( $o ) ] );
 
 section( 'The day has not passed, but the shop no longer delivers on it' );
-$gone = 'The delivery day you picked, %s, is no longer available. Please pick a new one.';
+$gone = 'The delivery day on this order, %s, is no longer available. Please pick a new one.';
 pay_page_world();
 $o    = unpaid_order( 7308, '2026-12-02' );
 $html = pay_block( $o );
@@ -217,7 +242,7 @@ same( '… and the Friday stays', '2026-12-04', day_of( $o ) );
 pay_page_world( [], 0 );
 $o = unpaid_order( 7309, '2026-11-25' );
 $o->update_meta_data( '_fishotel_shipping_date_staff', '2026-11-25' );
-check( 'once a day staff chose has passed, the customer is asked like anyone else', has( pay_block( $o ), 'The delivery day you picked, Wednesday, November 25, 2026, has passed. Please pick a new one.' ) );
+check( 'once a day staff chose has passed, the customer is asked like anyone else', has( pay_block( $o ), 'The delivery day on this order, Wednesday, November 25, 2026, has passed. Please pick a new one.' ) );
 pay_page_world();
 $o = unpaid_order( 7309, '2026-12-02' );
 $o->update_meta_data( '_fishotel_shipping_date_staff', '2026-12-04' );
@@ -242,7 +267,7 @@ pay_page_world( [], 41 );
 FisHotel_Fulfillment::$day = '2026-12-10';
 $o    = unpaid_order( 7311, '2026-11-24', 41 );
 $html = pay_block( $o );
-check( 'the page says which day this order will arrive, and asks for nothing', has( $html, 'The delivery day you picked, Tuesday, November 24, 2026, has passed. This order will arrive on Thursday, December 10, 2026, the same day as your other open order.' ) && ! has( $html, '<select' ), $html );
+check( 'the page says which day this order will arrive, and asks for nothing', has( $html, 'The delivery day on this order, Tuesday, November 24, 2026, has passed. This order will arrive on Thursday, December 10, 2026, the same day as your other open order.' ) && ! has( $html, '<select' ), $html );
 same( 'paying goes ahead without a day being picked', [], press_pay( $o ) );
 same( 'the order carries the day of the other open order (so the box and the e-mail agree)', '2026-12-10', day_of( $o ) );
 check( 'a staff-only note says so', 1 === count( $o->notes ) && has( $o->notes[0], '12-10-26' ) && [ false ] === $o->note_to_customer, $o->notes );
@@ -301,6 +326,93 @@ pay_page_world();
 $o = unpaid_order( 7316, '2026-11-24', 0, 'completed' );
 $host->fishotel_shipping_date_status_check( 7316 );
 same( 'an old order being marked Completed is not reported', [ [], [] ], [ $o->notes, $GLOBALS['fh_t']['mail'] ] );
+
+section( 'The words are true for a day the customer did not pick' );
+pay_page_world();
+$o    = unpaid_order( 7320, '2026-11-24' );
+$html = pay_block( $o );
+check( 'the page never says "you picked"', ! has( $html, 'you picked' ), $html );
+pay_page_world();
+$o = unpaid_order( 7320, '2026-12-02' );
+check( '… nor for a day that is no longer available', ! has( pay_block( $o ), 'you picked' ) );
+
+section( 'The other open order\'s day is too close for the shop\'s notice (its box leaves today or tomorrow)' );
+foreach ( [ '2026-12-01' => 'today', '2026-12-02' => 'tomorrow', '2026-12-04' => 'a Friday the shop does not deliver on', '2026-11-25' => 'a day that has passed', 'soon' => 'not a date' ] as $their_day => $what ) {
+    pay_page_world( [], 41 );
+    FisHotel_Fulfillment::$day = $their_day;
+    $o    = unpaid_order( 7321, '2026-11-24', 41 );
+    $html = pay_block( $o );
+    check( "{$what}: the page does not promise that day; the customer picks one the shop can keep", ! has( $html, 'This order will arrive on' ) && has( $html, '<select name="fishotel_pay_day"' ), $html );
+    same( "{$what}: paying without a picked day is refused", [ 'Please pick a new delivery day before you pay.' ], press_pay( $o ) );
+    same( "{$what}: nothing is saved", '2026-11-24', day_of( $o ) );
+    same( "{$what}: a picked day is saved", [ [], '2026-12-03' ], [ press_pay( $o, [ 'fishotel_pay_day' => '2026-12-03' ] ), day_of( $o ) ] );
+}
+pay_page_world( [ 'fishotel_shipping_blacklist' => [ '2026-12-10' ] ], 41 );
+FisHotel_Fulfillment::$day = '2026-12-10';
+$o = unpaid_order( 7321, '2026-11-24', 41 );
+check( 'a day the owner has since blocked is not promised either', ! has( pay_block( $o ), 'This order will arrive on' ) && has( pay_block( $o ), '<select' ) );
+pay_page_world( [ 'fishotel_shipping_max_per_day' => 1 ], 41 );
+new WC_Order( 7391, 'processing', [ '_fishotel_shipping_date' => '2026-12-10' ] );
+FisHotel_Delivery_Rules::flush_booked_cache();
+FisHotel_Fulfillment::$day = '2026-12-10';
+$o = unpaid_order( 7321, '2026-11-24', 41 );
+check( 'a day that is fully booked is still taken: the order goes in a box that is already counted', has( pay_block( $o ), 'This order will arrive on Thursday, December 10, 2026' ) );
+
+section( 'The theme fails while it is asked' );
+pay_page_world( [], 41 );
+FisHotel_Fulfillment::$day   = '2026-12-10';
+FisHotel_Fulfillment::$fails = true;
+$o    = unpaid_order( 7322, '2026-11-24', 41 );
+$html = pay_block( $o );
+check( 'the pay page still works: the customer picks a day', has( $html, SENTENCE_PASSED ) && has( $html, '<select' ), $html );
+
+section( 'A group-order invoice order is left alone (staff arrange its day)' );
+pay_page_world();
+foreach ( [ '2026-11-24' => 'a day that has passed', '2026-12-04' => 'a Friday', '2026-12-02' => 'a day inside the notice' ] as $day => $what ) {
+    $o = unpaid_order( 7323, $day );
+    $o->update_meta_data( '_fishotel_order_type', 'batch_invoice' );
+    same( "{$what}: nothing printed, paying goes ahead, the day stays", [ '', [], $day, [] ], [ pay_block( $o ), press_pay( $o, [ 'fishotel_pay_day' => '2026-12-03' ] ), day_of( $o ), $o->notes ] );
+}
+
+section( 'An order staff made by hand in wp-admin (its day was typed by staff, mark or no mark)' );
+pay_page_world();
+$o              = unpaid_order( 7324, '2026-12-04' );
+$o->created_via = 'admin';
+same( 'a Friday staff arranged before this version: the customer is not asked to replace it', [ '', [], '2026-12-04' ], [ pay_block( $o ), press_pay( $o ), day_of( $o ) ] );
+$o              = unpaid_order( 7324, '2026-12-02' );
+$o->created_via = 'admin';
+same( 'the same for a day inside the notice', [ '', [] ], [ pay_block( $o ), press_pay( $o ) ] );
+$o              = unpaid_order( 7324, '2026-11-25' );
+$o->created_via = 'admin';
+check( 'once that day has passed the customer is asked, in words that are true', has( pay_block( $o ), 'The delivery day on this order, Wednesday, November 25, 2026, has passed. Please pick a new one.' ) );
+
+section( 'An order that is already in a combined box (the box carries the day)' );
+pay_page_world( [], 41 );
+$o = unpaid_order( 7325, '2026-11-24', 41 );
+$o->update_meta_data( '_fishotel_fulfilled_by_order', 9001 );
+same( 'nothing printed, nothing refused, nothing changed', [ '', [], '2026-11-24' ], [ pay_block( $o ), press_pay( $o ), day_of( $o ) ] );
+
+section( 'The staff mark does not outlive the day it was written for' );
+pay_page_world();
+$o = unpaid_order( 7326, '2026-11-25' );
+$o->update_meta_data( '_fishotel_shipping_date_staff', '2026-11-25' );
+same( 'the customer picks a new day', [], press_pay( $o, [ 'fishotel_pay_day' => '2026-12-03' ] ) );
+same( 'the mark is gone: the new day is the customer\'s, not staff\'s', [ '2026-12-03', false ], [ day_of( $o ), $o->meta_exists( '_fishotel_shipping_date_staff' ) ] );
+
+section( 'A day sent by hand that the shop does not offer' );
+pay_page_world();
+$o      = unpaid_order( 7327, '2026-11-24' );
+$errors = press_pay( $o, [ 'fishotel_pay_day' => '2026-12-02' ] );
+same( 'the refusal names the day that was sent and no other day', [ 'Wednesday, December 2, 2026 is not a day we can deliver on. Please pick another day.' ], $errors );
+$errors = press_pay( $o, [ 'fishotel_pay_day' => 'next week' ] );
+same( 'something that is not a day', [ 'That is not a delivery day. Please pick another day.' ], $errors );
+
+section( 'Beside a theme from before 1.34.1' );
+$out = [];
+$rc  = 0;
+exec( 'FH_T_OLDER_THEME=1 ' . escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( __FILE__ ) . ' 2>&1', $out, $rc );
+check( 'the pay page works there too (this file run again with such a theme)', 0 === $rc && false !== strpos( implode( "\n", $out ), 'the pay page still works' ), implode( "\n", array_slice( $out, -6 ) ) );
+
 
 section( 'The plugin switches it on' );
 $main = (string) file_get_contents( $root . '/fishotel-batch-manager.php' );

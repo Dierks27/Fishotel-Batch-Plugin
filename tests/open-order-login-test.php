@@ -27,9 +27,8 @@ class FH_T_Host {
 $host = new FH_T_Host();
 
 /**
- * The theme's look-up, as theme 1.34.0 answers it: for an account id AND for
- * an e-mail address. (Theme 1.34.1 no longer answers for an e-mail; this
- * plugin must not ask by e-mail even next to the older theme.)
+ * The theme's look-up, as theme 1.34.0 answers it. (Theme 1.34.1 answers
+ * for an account id only; this plugin asks by account id next to either.)
  */
 $GLOBALS['fh_asked'] = [];
 $GLOBALS['fh_open']  = [];

@@ -578,9 +578,8 @@ trait FisHotel_WooCommerce {
      * theme's re-order lock and honors the unified kill switch. Cached per request.
      *
      * 10.40.1: asked for a logged-in customer only, by their account id. A
-     * visitor who is not logged in has no open order here, whatever e-mail is
-     * in the checkout session — an e-mail typed into a form proves nothing —
-     * so they get the ordinary day picker and the ordinary delivery rules.
+     * visitor who is not logged in has no open order here, so they get the
+     * ordinary day picker and the ordinary delivery rules.
      */
     private function fishotel_reorder_open_order() {
         if ( defined( 'FISHOTEL_REORDER_CHECKOUT_LOCK_OFF' ) && FISHOTEL_REORDER_CHECKOUT_LOCK_OFF ) {
@@ -925,7 +924,7 @@ trait FisHotel_WooCommerce {
         $order->set_status( 'on-hold' );
         $order->add_order_note(
             'FISHOTEL ALERT: This order contains quarantined fish but no delivery date was selected at checkout. '
-            . 'Order placed on hold automatically. Please contact the customer to confirm a delivery date before releasing.'
+            . 'Order placed on hold automatically. Please contact the customer to confirm a delivery date, then take the order off hold.'
         );
         $order->save();
 
@@ -936,7 +935,7 @@ trait FisHotel_WooCommerce {
             "Order #{$order_id} contains fish products but was placed without a delivery date.\n\n"
             . "Customer: {$order->get_billing_first_name()} {$order->get_billing_last_name()} ({$order->get_billing_email()})\n"
             . "Order total: {$order->get_formatted_order_total()}\n\n"
-            . "The order has been placed on-hold. Please set a delivery date and release the order.\n\n"
+            . "The order has been placed on-hold. Please set a delivery date, then take the order off hold.\n\n"
             . FisHotel_Order_Meta::edit_url( $order ) // wc-orders on HPOS, post.php on the CPT store
         );
     }
@@ -990,7 +989,7 @@ trait FisHotel_WooCommerce {
 
         $order->set_status( 'on-hold',
             'FISHOTEL: Order held automatically — contains fish products but no delivery date. '
-            . 'Please contact the customer and set a delivery date before releasing.'
+            . 'Please contact the customer and set a delivery date, then take the order off hold.'
         );
         $order->save();
 
