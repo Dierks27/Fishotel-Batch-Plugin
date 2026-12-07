@@ -227,6 +227,7 @@ async function main() {
     b = await L.PDFDocument.load(out.brother);
     check('Brother: only the pick list and weather overview are left', b.getPages().every(function (pg) { return nameOf(pg) === 'drawn'; }) && b.getPageCount() >= 2);
     check('RX106HD: nothing to print → no file, a plain warning', out.rx === null && out.warnings.some(function (w) { return /^Nothing to print on the RX106HD/.test(w); }));
+    check('that warning says what to do and does not say the day has no invoices', out.warnings.some(function (w) { return /^Nothing to print on the RX106HD/.test(w) && /choose the shipping-labels PDF under Paperwork settings/.test(w) && !/no "Invoice" products/.test(w); }), JSON.stringify(out.warnings));
     check('the unreadable labels file: a warning', out.warnings.some(function (w) { return /^The shipping labels PDF \(Gone\) could not be read/.test(w); }));
     var p4 = basePlan();
     p4.boxes.forEach(function (bx) { bx.invoices = []; });
@@ -265,6 +266,24 @@ async function main() {
     section('helpers');
     check('isPdf(): a PDF header, also after a little junk; not HTML', paper.isPdf(new Uint8Array(Buffer.from('%PDF-1.7'))) && paper.isPdf(new Uint8Array(Buffer.from('\n\n%PDF-1.4'))) && !paper.isPdf(new Uint8Array(Buffer.from('<html>'))));
     check('repeatIndices()', JSON.stringify(paper.repeatIndices([0, 1], 3)) === JSON.stringify([0, 1, 0, 1, 0, 1]));
+
+    section('a run kept whole (k): the tank beside a fish never splits from its number');
+    check('layoutRuns() and makeKit() are there', typeof paper.layoutRuns === 'function' && typeof paper.makeKit === 'function');
+    if (typeof paper.layoutRuns === 'function' && typeof paper.makeKit === 'function') {
+        var kit = await paper.makeKit(L, await L.PDFDocument.create());
+        var narrow = kit.styles.tagb.font.widthOfTextAtSize('Building 300, Tank', 8.25) + 2;
+        var texts = function (lines) {
+            return lines.map(function (l) { return l.toks.map(function (t) { return t.text; }).join('|'); });
+        };
+        var kept = texts(paper.layoutRuns(kit, [{ t: 'Building 300,', s: 'tagb', k: 1 }, { t: 'Tank 311', s: 'tagb', k: 1 }], narrow));
+        check('"Building 300," then "Tank 311" on the next line, each whole', JSON.stringify(kept) === JSON.stringify(['Building 300,', 'Tank 311']), JSON.stringify(kept));
+        var dot = texts(paper.layoutRuns(kit, [{ t: 'Tank 121 (2)', s: 'tagb', k: 1 }, { t: '· Tank 204 (1)', s: 'tagb', k: 1 }], kit.styles.tagb.font.widthOfTextAtSize('Tank 121 (2) ·', 8.25) + 2));
+        check('the dot goes down with the tank it belongs to', JSON.stringify(dot) === JSON.stringify(['Tank 121 (2)', '· Tank 204 (1)']), JSON.stringify(dot));
+        var loose = texts(paper.layoutRuns(kit, [{ t: 'Building 300, Tank 311', s: 'tagb' }], narrow));
+        check('a run not kept whole still wraps word by word (every other cell as before)', JSON.stringify(loose) === JSON.stringify(['Building|300,|Tank', '311']), JSON.stringify(loose));
+        var wide = texts(paper.layoutRuns(kit, [{ t: 'Tank not known (1)', s: 'tag', k: 1 }], kit.styles.tag.font.widthOfTextAtSize('Tank not', 8.25)));
+        check('a kept run wider than the whole cell still wraps rather than run off the page', wide.length > 1, JSON.stringify(wide));
+    }
 
     if (process.argv[2]) {
         // Write sample files for a look (node tests/ship-day-paperwork-js-test.js <dir>).

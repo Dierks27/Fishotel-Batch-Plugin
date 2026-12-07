@@ -21,6 +21,7 @@ require_once FISHOTEL_PLUGIN_DIR . 'includes/class-delivery-rules.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-order-meta.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-holidays.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-pickup.php';
+require_once FISHOTEL_PLUGIN_DIR . 'includes/class-pay-day.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-selling-price.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-zero-price.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-ship-day.php';
@@ -206,7 +207,6 @@ class FisHotel_Batch_Manager {
         add_action( 'admin_post_fishotel_mark_deposit_paid', [$this, 'mark_deposit_paid_handler'] );
         add_action( 'admin_post_fishotel_mark_deposit_unpaid', [$this, 'mark_deposit_unpaid_handler'] );
         add_action( 'admin_post_fishotel_fully_delete_deposit', [$this, 'fully_delete_deposit_handler'] );
-        add_action( 'admin_post_fishotel_reset_test_data', [$this, 'reset_test_data_handler'] );
         add_action( 'admin_post_fishotel_create_test_requests', [$this, 'create_test_requests_handler'] );
         add_action( 'admin_post_fishotel_export_order_excel', [$this, 'export_order_excel'] );
         add_action( 'admin_post_fishotel_ship_day_paperwork_settings', [$this, 'save_ship_day_paperwork_settings'] );
@@ -1150,6 +1150,7 @@ new FisHotel_GitHub_Updater( __FILE__ );
 FisHotel_Delivery_Rules::register_hooks(); // rebuild the memoised rules when a fishotel_shipping_* option changes
 FisHotel_Holidays::register_hooks();       // UPS holidays closed by rule: added to what readers of the blocked dates get (10.39)
 FisHotel_Pickup::register_hooks();         // rebuild the pickup rules when a pickup or shipping option changes (10.39)
+FisHotel_Pay_Day::register();              // the "pay for order" page asks for a new delivery day when the saved one has passed (10.40.1)
 
 register_activation_hook( __FILE__, function() {
     if ( ! wp_next_scheduled( 'fishotel_verification_cron' ) ) {

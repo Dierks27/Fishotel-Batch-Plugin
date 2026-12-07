@@ -68,6 +68,22 @@
  * and C) have no order line of their own, so they show no bag. Staff-only: the
  * packing slip that goes in the box never shows either.
  *
+ * TANKS (10.40.2). When a paid fish is reserved in its tank, the Misc plugin's
+ * Systems section knows which tank it comes out of:
+ * fishotel_cleanroom_line_tanks( $items ) answers for many order lines at once
+ * (item id → its tanks: building, tank number, how many; and how many buildings
+ * the shop has). While the pick list is built — render() and the paperwork
+ * plan(), for whatever delivery day is chosen — every fish line of the day is
+ * asked in ONE call (tanks_begin() / tanks_end()), and each fish row carries
+ * 'tank' (tank_parts()): "Tank 121", "Tank 121 (2)" + "Tank 204 (1)", the
+ * building's name only when the shop has more than one, "Tank not known" for a
+ * fish with no reservation or whose group is gone. Goods that are not fish are
+ * never asked and never say it. Without the function, while it answers null
+ * (Systems or reserving switched off) or when it throws, the rows have no
+ * 'tank' key and the list is exactly as before. Elsewhere (the Today page, the
+ * pickup list) rows_for_order() is unchanged. Staff-only: the packing slip that
+ * goes in the box never shows it.
+ *
  * This file has no side effects at load time. The parsing / classification /
  * flag / date / sort / totals helpers are pure static methods with no WordPress
  * dependency, so tests/ship-day-test.php can run them with plain php.
@@ -80,6 +96,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 class FisHotel_Ship_Day {
 
     const NONCE_ACTION = 'fishotel_ship_day';
+
+    /** The legend's words for the tank beside a fish (10.40.2). */
+    const TANK_LEGEND = 'Tank: the tank the fish is reserved in (FisHotel Tools, Clean Room) · Tank not known: no tank is on record for that fish — find it by name, then open the Clean Room, To do tab, Pull today, and under "It is in a tank already" pick the tank it is in';
     const LIMIT        = 200;
     const LOOKAHEAD    = 21;
 
@@ -1137,8 +1156,8 @@ class FisHotel_Ship_Day {
         return $meta;
     }
 
-    /** Category slugs of a product (its parent for variations). */
-    private static function product_category_slugs( $product ) {
+    /** Category slugs of a product (its parent for variations). Public for the paperwork's invoice test (10.40.2). */
+    public static function product_category_slugs( $product ) {
         if ( ! is_object( $product ) || ! function_exists( 'get_the_terms' ) ) {
             return [];
         }
@@ -1180,6 +1199,188 @@ class FisHotel_Ship_Day {
             $meta[ $key ] = ( is_scalar( $v ) || is_array( $v ) ) ? $v : '';
         }
         return $meta;
+    }
+
+    /**
+     * What fishotel_cleanroom_line_tanks() answered for the pick list being
+     * built (tanks_begin()), or null — then no row carries a tank.
+     *
+     * @var array|null {buildings:int, lines: item id => {tanks, fish}}
+     */
+    private static $tanks = null;
+
+    /**
+     * Whether an order line is a fish line by the pick list's own rule (what
+     * rows_for_order() lists as a fish product row).
+     */
+    private static function is_fish_item( $item ) {
+        if ( ! is_object( $item ) || ! method_exists( $item, 'get_quantity' ) ) {
+            return false;
+        }
+        $meta    = self::item_meta( $item );
+        $name    = method_exists( $item, 'get_name' ) ? trim( (string) $item->get_name() ) : '';
+        $product = method_exists( $item, 'get_product' ) ? $item->get_product() : null;
+        $product = is_object( $product ) ? $product : null;
+        return self::CLASS_FISH === self::row_kind_for_item( $meta, self::product_category_slugs( $product ), $name, null !== $product )['class'];
+    }
+
+    /**
+     * Ask the Misc plugin, ONCE, where every fish line of these orders is (a
+     * combined box's source orders included); the rows built until
+     * tanks_end() carry the answer. Nothing happens without the function, when
+     * it answers anything but a list, or when it throws. Never writes.
+     *
+     * @param object[] $orders The day's orders (load_orders()).
+     */
+    public static function tanks_begin( array $orders ) {
+        self::$tanks = null;
+        if ( ! function_exists( 'fishotel_cleanroom_line_tanks' ) ) {
+            return;
+        }
+        $items = [];
+        foreach ( $orders as $order ) {
+            if ( ! is_object( $order ) || ! method_exists( $order, 'get_items' ) ) {
+                continue;
+            }
+            $all = [ $order ];
+            if ( self::is_fulfillment( $order ) ) {
+                foreach ( self::source_ids( $order ) as $sid ) {
+                    $src = function_exists( 'wc_get_order' ) ? wc_get_order( $sid ) : null;
+                    if ( is_object( $src ) && method_exists( $src, 'get_items' ) ) {
+                        $all[] = $src;
+                    }
+                }
+            }
+            foreach ( $all as $one ) {
+                foreach ( (array) $one->get_items( 'line_item' ) as $item ) {
+                    if ( self::is_fish_item( $item ) && method_exists( $item, 'get_id' ) && (int) $item->get_id() > 0 ) {
+                        $items[ (int) $item->get_id() ] = $item;
+                    }
+                }
+            }
+        }
+        if ( ! $items ) {
+            return;
+        }
+        try {
+            $answer = fishotel_cleanroom_line_tanks( array_values( $items ) );
+        } catch ( \Throwable $e ) {
+            return;
+        }
+        if ( is_array( $answer ) && isset( $answer['lines'] ) && is_array( $answer['lines'] ) ) {
+            self::$tanks = [
+                'buildings' => isset( $answer['buildings'] ) ? (int) $answer['buildings'] : 1,
+                'lines'     => $answer['lines'],
+            ];
+        }
+    }
+
+    /** The pick list is built: rows carry no tank again. */
+    public static function tanks_end() {
+        self::$tanks = null;
+    }
+
+    /**
+     * The words beside one fish (pure): [ {text, known, lead, what} ] — "Tank
+     * 121" when one tank holds them all, else "Tank 121 (2)", "Tank 204 (1)";
+     * "Building 1, Tank 121" when the shop has more than one building (lead
+     * "Building 1,", what "Tank 121": a printed line may break between the
+     * two, never inside either); "Tank not known" for the fish no tank is
+     * known for ("Tank not known (1)" beside known ones). [] when the Misc
+     * plugin did not answer for the line.
+     *
+     * Only as many fish as still ship are placed (a refund leaves fewer), taken
+     * from the top of the line's reservation in the order it was made ('held')
+     * — the same fish the Clean Room's Pull today list names — and printed
+     * building by building, tank by tank (the order of 'tanks'). An answer with
+     * no 'held' (FisHotel Tools 0.46.28.1 before its review fix) is taken tank
+     * by tank.
+     *
+     * @param mixed $line      fishotel_cleanroom_line_tanks()['lines'][ item id ] (null = no answer).
+     * @param int   $qty       Fish of the line still to ship.
+     * @param int   $buildings How many buildings the shop has.
+     * @return array<int,array{text:string,known:bool,lead:string,what:string}>
+     */
+    public static function tank_parts( $line, $qty, $buildings ) {
+        if ( ! is_array( $line ) ) {
+            return [];
+        }
+        $left  = max( 0, (int) $qty );
+        $tanks = [];
+        foreach ( isset( $line['tanks'] ) && is_array( $line['tanks'] ) ? $line['tanks'] : [] as $tank ) {
+            if ( is_array( $tank ) && (int) ( $tank['tank'] ?? 0 ) > 0 && (int) ( $tank['qty'] ?? 0 ) > 0 ) {
+                $tanks[] = $tank;
+            }
+        }
+        $key = function ( $tank ) {
+            return (int) ( $tank['building_id'] ?? 0 ) . ':' . (int) $tank['tank'];
+        };
+        $place = [];
+        foreach ( $tanks as $i => $tank ) {
+            if ( ! isset( $place[ $key( $tank ) ] ) ) {
+                $place[ $key( $tank ) ] = $i;
+            }
+        }
+        $held    = isset( $line['held'] ) && is_array( $line['held'] );
+        $found   = [];
+        $unknown = 0;
+        foreach ( $held ? $line['held'] : $tanks as $tank ) {
+            if ( $left <= 0 ) {
+                break;
+            }
+            if ( ! is_array( $tank ) || (int) ( $tank['qty'] ?? 0 ) <= 0 ) {
+                continue;
+            }
+            $n     = min( $left, (int) $tank['qty'] );
+            $left -= $n;
+            if ( (int) ( $tank['tank'] ?? 0 ) <= 0 ) {
+                $unknown += $n; // its group is gone: Pull today lists these fish under "Tank not known" too
+                continue;
+            }
+            $k = $key( $tank );
+            if ( ! isset( $found[ $k ] ) ) {
+                $found[ $k ] = [ 'tank' => $tank, 'n' => 0, 'at' => $place[ $k ] ?? 1000 + count( $found ) ];
+            }
+            $found[ $k ]['n'] += $n;
+        }
+        $unknown += $left;
+        uasort(
+            $found,
+            function ( $a, $b ) {
+                return $a['at'] <=> $b['at'];
+            }
+        );
+        $out  = [];
+        $only = 1 === count( $found ) && $unknown <= 0;
+        foreach ( $found as $one ) {
+            $what  = 'Tank ' . (int) $one['tank']['tank'] . ( $only ? '' : ' (' . $one['n'] . ')' );
+            $where = isset( $one['tank']['building'] ) && is_scalar( $one['tank']['building'] ) ? trim( (string) $one['tank']['building'] ) : '';
+            $lead  = (int) $buildings > 1 && '' !== $where ? $where . ',' : '';
+            $out[] = [ 'text' => '' !== $lead ? $lead . ' ' . $what : $what, 'known' => true, 'lead' => $lead, 'what' => $what ];
+        }
+        if ( $unknown > 0 || ! $found ) {
+            $what  = $found ? 'Tank not known (' . $unknown . ')' : 'Tank not known';
+            $out[] = [ 'text' => $what, 'known' => false, 'lead' => '', 'what' => $what ];
+        }
+        return $out;
+    }
+
+    /**
+     * One part's pieces for the page: the dot before a second tank is held to
+     * it, and each piece is kept on one line (.fh-sd-tank > span).
+     *
+     * @param array $part  tank_parts() entry.
+     * @param bool  $later Not the first part of the row.
+     * @return string[] Plain-text pieces.
+     */
+    private static function tank_pieces( $part, $later ) {
+        $lead   = isset( $part['lead'] ) ? (string) $part['lead'] : '';
+        $what   = isset( $part['what'] ) ? (string) $part['what'] : (string) ( $part['text'] ?? '' );
+        $pieces = '' !== $lead ? [ $lead, $what ] : [ $what ];
+        if ( $later ) {
+            $pieces[0] = '· ' . $pieces[0];
+        }
+        return $pieces;
     }
 
     /**
@@ -1310,6 +1511,14 @@ class FisHotel_Ship_Day {
                 $bag = self::bag_name_for_item( $item );
                 if ( '' !== $bag ) {
                     $row['bag'] = $bag; // only when the Packing section names one — rows are unchanged otherwise
+                }
+            }
+            if ( self::KIND_FISH === $kind && null !== self::$tanks ) {
+                // Only while the pick list is built and the Misc plugin answered: rows are unchanged otherwise.
+                $iid   = method_exists( $item, 'get_id' ) ? (int) $item->get_id() : (int) $item_id;
+                $parts = self::tank_parts( self::$tanks['lines'][ $iid ] ?? null, $qty, self::$tanks['buildings'] );
+                if ( $parts ) {
+                    $row['tank'] = $parts;
                 }
             }
             $rows[] = $row;
@@ -1452,8 +1661,13 @@ class FisHotel_Ship_Day {
 
         $loaded = self::load_orders( $ymd );
         $dests  = [];
-        foreach ( $loaded['orders'] as $order ) {
-            $dests[] = self::build_destination( $order, $ymd );
+        self::tanks_begin( $loaded['orders'] ); // where each fish is: one question for the whole day
+        try {
+            foreach ( $loaded['orders'] as $order ) {
+                $dests[] = self::build_destination( $order, $ymd );
+            }
+        } finally {
+            self::tanks_end();
         }
         $totals = self::totals( $dests );
 
@@ -1624,6 +1838,7 @@ class FisHotel_Ship_Day {
         $h   .= '<table class="fh-sd-table fh-sd-table--pick"><thead><tr><th class="fh-sd-col-pick">Pick</th><th class="fh-sd-col-qty">Qty</th><th>Fish</th><th class="fh-sd-col-order">Order</th><th class="fh-sd-col-dest">Destination</th></tr></thead><tbody>';
 
         $packing = false; // a bag or a confirmed box from the Packing section is on the list
+        $tanks   = false; // a tank from the Systems section is on the list
         foreach ( $dests as $d ) {
             $first = true;
             $rows  = $d['rows'];
@@ -1646,6 +1861,18 @@ class FisHotel_Ship_Day {
                     $packing = true;
                     $name   .= ' <span class="fh-sd-bag">Bag: ' . esc_html( $row['bag'] ) . '</span>';
                 }
+                if ( ! empty( $row['tank'] ) && is_array( $row['tank'] ) ) {
+                    $tanks = true;
+                    $spans = [];
+                    foreach ( array_values( $row['tank'] ) as $i => $part ) {
+                        $inner = [];
+                        foreach ( self::tank_pieces( $part, $i > 0 ) as $piece ) {
+                            $inner[] = '<span>' . str_replace( '·', '&middot;', esc_html( $piece ) ) . '</span>';
+                        }
+                        $spans[] = '<span class="fh-sd-tank' . ( empty( $part['known'] ) ? ' fh-sd-tank--unknown' : '' ) . '">' . implode( ' ', $inner ) . '</span>';
+                    }
+                    $name .= ' ' . implode( ' ', $spans );
+                }
                 if ( '' !== $row['sub'] ) {
                     $name .= '<br><span class="fh-sd-sublabel">from ' . esc_html( $row['sub'] ) . '</span>';
                 }
@@ -1667,7 +1894,7 @@ class FisHotel_Ship_Day {
         }
         $h .= '</tbody></table>';
         $h .= '<p class="fh-sd-foot"><strong>' . (int) $totals['fish'] . ' fish &middot; ' . (int) $totals['dry'] . ' dry goods &middot; ' . (int) $totals['orders'] . ' orders</strong></p>';
-        $h .= '<p class="fh-sd-legend">Legend: (HEAT PACK) heat pack in the box &middot; (COOLING PACKS) cooling packs &middot; (UPS STORE) ship to a UPS Store, email draft in the order\'s Weather box &middot; (HOLD) do not ship &middot; (AT THE LINE — Jeff\'s call) high exactly on a band line &middot; (NOT CHECKED) no weather note for this date &middot; (dry goods) box it, not a fish &middot; (EA SHIPS) drop-shipped by EverythingAquatic, not in this box &middot; (BACKORDERED) not in stock &middot; (CHECK) verify by hand' . ( $packing ? ' &middot; Bag: the bag to pack that fish in &middot; Box: the box confirmed for the order (Packing)' : '' ) . '</p>';
+        $h .= '<p class="fh-sd-legend">Legend: (HEAT PACK) heat pack in the box &middot; (COOLING PACKS) cooling packs &middot; (UPS STORE) ship to a UPS Store, email draft in the order\'s Weather box &middot; (HOLD) do not ship &middot; (AT THE LINE — Jeff\'s call) high exactly on a band line &middot; (NOT CHECKED) no weather note for this date &middot; (dry goods) box it, not a fish &middot; (EA SHIPS) drop-shipped by EverythingAquatic, not in this box &middot; (BACKORDERED) not in stock &middot; (CHECK) verify by hand' . ( $packing ? ' &middot; Bag: the bag to pack that fish in &middot; Box: the box confirmed for the order (Packing)' : '' ) . ( $tanks ? ' &middot; ' . esc_html( self::TANK_LEGEND ) : '' ) . '</p>';
         $h .= '</section>';
         return $h;
     }
@@ -1721,6 +1948,7 @@ class FisHotel_Ship_Day {
         $ship = self::ship_date_for( $ymd );
         $rows = [];
         $packing = false;
+        $tanks   = false;
         foreach ( $dests as $d ) {
             $first = true;
             $list  = $d['rows'];
@@ -1742,6 +1970,15 @@ class FisHotel_Ship_Day {
                 if ( isset( $row['bag'] ) && '' !== $row['bag'] ) {
                     $packing = true;
                     $fish[]  = [ 't' => 'Bag: ' . $row['bag'], 's' => 'bag' ];
+                }
+                if ( ! empty( $row['tank'] ) && is_array( $row['tank'] ) ) {
+                    $tanks = true;
+                    foreach ( array_values( $row['tank'] ) as $i => $part ) {
+                        foreach ( self::tank_pieces( $part, $i > 0 ) as $piece ) {
+                            // k: kept whole by paperwork.js — "Tank" never apart from its number.
+                            $fish[] = [ 't' => $piece, 's' => empty( $part['known'] ) ? 'tag' : 'tagb', 'k' => 1 ];
+                        }
+                    }
                 }
                 if ( '' !== $row['sub'] ) {
                     $fish[] = [ 'br' => 1 ];
@@ -1780,7 +2017,7 @@ class FisHotel_Ship_Day {
             'head'   => [ 'Pick', 'Qty', 'Fish', 'Order', 'Destination' ],
             'rows'   => $rows,
             'foot'   => (int) $totals['fish'] . ' fish · ' . (int) $totals['dry'] . ' dry goods · ' . (int) $totals['orders'] . ' orders',
-            'legend' => 'Legend: (HEAT PACK) heat pack in the box · (COOLING PACKS) cooling packs · (UPS STORE) ship to a UPS Store, email draft in the order\'s Weather box · (HOLD) do not ship · (AT THE LINE — Jeff\'s call) high exactly on a band line · (NOT CHECKED) no weather note for this date · (dry goods) box it, not a fish · (EA SHIPS) drop-shipped by EverythingAquatic, not in this box · (BACKORDERED) not in stock · (CHECK) verify by hand' . ( $packing ? ' · Bag: the bag to pack that fish in · Box: the box confirmed for the order (Packing)' : '' ),
+            'legend' => 'Legend: (HEAT PACK) heat pack in the box · (COOLING PACKS) cooling packs · (UPS STORE) ship to a UPS Store, email draft in the order\'s Weather box · (HOLD) do not ship · (AT THE LINE — Jeff\'s call) high exactly on a band line · (NOT CHECKED) no weather note for this date · (dry goods) box it, not a fish · (EA SHIPS) drop-shipped by EverythingAquatic, not in this box · (BACKORDERED) not in stock · (CHECK) verify by hand' . ( $packing ? ' · Bag: the bag to pack that fish in · Box: the box confirmed for the order (Packing)' : '' ) . ( $tanks ? ' · ' . self::TANK_LEGEND : '' ),
         ];
 
         $wrows = [];
