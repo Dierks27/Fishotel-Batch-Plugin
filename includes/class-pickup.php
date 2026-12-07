@@ -655,13 +655,13 @@ class FisHotel_Pickup {
     /** Admin e-mail for a pickup held for a missing day. */
     public static function hold_missing_date( $order, $context ) {
         self::write_pickup( $order, '' ); // marked, so it is in the list's "No day chosen" whatever way it came
-        $order->set_status( 'on-hold', 'FISHOTEL: Local pickup held automatically — no pickup date. Please contact the customer and set the pickup day before releasing.' );
+        $order->set_status( 'on-hold', 'FISHOTEL: Local pickup held automatically — no pickup date. Please contact the customer and set the pickup day, then take the order off hold.' );
         $order->save();
         wp_mail(
             get_option( 'admin_email' ),
             '[FisHotel] Order #' . $order->get_order_number() . ' held — missing pickup date',
             'Order #' . $order->get_order_number() . ' is a local pickup but has no pickup date (' . $context . ").\n"
-            . "It has been placed on-hold. Please set the pickup day in the order's date box and release it.\n\n"
+            . "It has been placed on-hold. Please set the pickup day in the order's date box, then take the order off hold.\n\n"
             . FisHotel_Order_Meta::edit_url( $order )
         );
     }

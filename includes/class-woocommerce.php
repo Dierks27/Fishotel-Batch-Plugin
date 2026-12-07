@@ -58,22 +58,6 @@ trait FisHotel_WooCommerce {
         exit;
     }
 
-    public function reset_test_data_handler() {
-        if ( ! current_user_can( 'manage_options' ) || ! wp_verify_nonce( $_POST['_wpnonce'] ?? '', 'fishotel_reset_test_data' ) ) wp_die( 'Security check failed.' );
-
-        $users = get_users();
-        foreach ( $users as $user ) {
-            delete_user_meta( $user->ID, '_fishotel_deposit_balance' );
-            delete_user_meta( $user->ID, '_fishotel_paid_deposits' );
-        }
-
-        $all_requests = get_posts( [ 'post_type' => 'fish_request', 'numberposts' => -1, 'fields' => 'ids' ] );
-        foreach ( $all_requests as $id ) wp_delete_post( $id, true );
-
-        wp_redirect( admin_url( 'admin.php?page=fishotel-batch-orders&updated=1&reset_done=' . count( $users ) ) );
-        exit;
-    }
-
     public function create_test_requests_handler() {
         if ( ! current_user_can( 'manage_options' ) || ! wp_verify_nonce( $_POST['_wpnonce'] ?? '', 'fishotel_create_test_requests' ) ) wp_die( 'Security check failed.' );
 
@@ -590,9 +574,12 @@ trait FisHotel_WooCommerce {
     }
 
     /**
-     * The current shopper's open unshipped order, or null. Mirrors the theme's
-     * re-order lock resolution (customer_id for logged-in, billing email for
-     * guests) and honors the unified kill switch. Cached per request.
+     * The logged-in customer's open unshipped order, or null. Mirrors the
+     * theme's re-order lock and honors the unified kill switch. Cached per request.
+     *
+     * 10.40.1: asked for a logged-in customer only, by their account id. A
+     * visitor who is not logged in has no open order here, so they get the
+     * ordinary day picker and the ordinary delivery rules.
      */
     private function fishotel_reorder_open_order() {
         if ( defined( 'FISHOTEL_REORDER_CHECKOUT_LOCK_OFF' ) && FISHOTEL_REORDER_CHECKOUT_LOCK_OFF ) {
@@ -603,23 +590,32 @@ trait FisHotel_WooCommerce {
         }
         static $cache = [];
 
-        $uid = get_current_user_id();
-        $key = $uid > 0
-            ? (string) $uid
-            : ( ( function_exists( 'WC' ) && WC()->customer )
-                ? strtolower( trim( (string) WC()->customer->get_billing_email() ) )
-                : '' );
-        if ( '' === $key ) {
+        $uid = is_user_logged_in() ? (int) get_current_user_id() : 0;
+        if ( $uid <= 0 ) {
             return null;
         }
-        if ( ! array_key_exists( $key, $cache ) ) {
-            $cache[ $key ] = fishotel_get_open_unshipped_order_for_customer( $uid > 0 ? $uid : $key );
+        if ( ! array_key_exists( $uid, $cache ) ) {
+            $cache[ $uid ] = fishotel_get_open_unshipped_order_for_customer( $uid );
         }
-        return $cache[ $key ];
+        return $cache[ $uid ];
     }
 
-    /** The inherited delivery date (raw stored key) from the open order, or ''. */
+    /**
+     * The inherited delivery date (raw stored key) from the open order, or ''.
+     *
+     * 10.40.1: the theme (1.34.1) has ONE answer for this — the day the customer's
+     * combined box will keep once the new order has joined it, '' when that day has
+     * passed or the box can take no more orders. It is the day on the theme's card,
+     * so the hidden field, the validators and the card never disagree. Asked for a
+     * logged-in customer only; next to an older theme the day is worked out here as before.
+     */
     private function fishotel_reorder_inherited_date() {
+        if ( class_exists( 'FisHotel_Reorder_Checkout_Lock' ) && method_exists( 'FisHotel_Reorder_Checkout_Lock', 'inherited_delivery_day' ) ) {
+            if ( ( defined( 'FISHOTEL_REORDER_CHECKOUT_LOCK_OFF' ) && FISHOTEL_REORDER_CHECKOUT_LOCK_OFF ) || ! is_user_logged_in() || (int) get_current_user_id() <= 0 ) {
+                return '';
+            }
+            return (string) FisHotel_Reorder_Checkout_Lock::inherited_delivery_day();
+        }
         $order = $this->fishotel_reorder_open_order();
         if ( ! $order instanceof WC_Order ) {
             return '';
@@ -928,7 +924,7 @@ trait FisHotel_WooCommerce {
         $order->set_status( 'on-hold' );
         $order->add_order_note(
             'FISHOTEL ALERT: This order contains quarantined fish but no delivery date was selected at checkout. '
-            . 'Order placed on hold automatically. Please contact the customer to confirm a delivery date before releasing.'
+            . 'Order placed on hold automatically. Please contact the customer to confirm a delivery date, then take the order off hold.'
         );
         $order->save();
 
@@ -939,7 +935,7 @@ trait FisHotel_WooCommerce {
             "Order #{$order_id} contains fish products but was placed without a delivery date.\n\n"
             . "Customer: {$order->get_billing_first_name()} {$order->get_billing_last_name()} ({$order->get_billing_email()})\n"
             . "Order total: {$order->get_formatted_order_total()}\n\n"
-            . "The order has been placed on-hold. Please set a delivery date and release the order.\n\n"
+            . "The order has been placed on-hold. Please set a delivery date, then take the order off hold.\n\n"
             . FisHotel_Order_Meta::edit_url( $order ) // wc-orders on HPOS, post.php on the CPT store
         );
     }
@@ -982,6 +978,10 @@ trait FisHotel_WooCommerce {
             // day's booked count) and the lead-time/horizon checks (the window has
             // moved on since checkout); only note closed/blocked/invalid dates.
             $this->fishotel_note_shipping_date_rule_break( $order, $shipping_date, 'status change', true );
+            // 10.40.1: paid without the pay form (which asks for a new day) while its day had already passed: staff are told.
+            if ( 'processing' === $order->get_status() && class_exists( 'FisHotel_Pay_Day' ) ) {
+                FisHotel_Pay_Day::note_processing_after_day( $order, (string) $shipping_date );
+            }
             return;
         }
 
@@ -989,7 +989,7 @@ trait FisHotel_WooCommerce {
 
         $order->set_status( 'on-hold',
             'FISHOTEL: Order held automatically — contains fish products but no delivery date. '
-            . 'Please contact the customer and set a delivery date before releasing.'
+            . 'Please contact the customer and set a delivery date, then take the order off hold.'
         );
         $order->save();
 
@@ -1116,6 +1116,11 @@ trait FisHotel_WooCommerce {
 
         if ( $date ) {
             if ( $date !== $previous ) {
+                // 10.40.1: remember that staff chose this day, so the pay page does not ask the customer to
+                // replace a day the rules would refuse (FisHotel_Pay_Day). Written with the day, in the same save.
+                if ( class_exists( 'FisHotel_Pay_Day' ) ) {
+                    $order->update_meta_data( FisHotel_Pay_Day::META_STAFF, $date );
+                }
                 FisHotel_Order_Meta::update( $order, '_fishotel_shipping_date', $date ); // one save
                 $why = fishotel_delivery_rules()->why_not( $date, null, false );
                 if ( FisHotel_Delivery_Rules::CODE_OK !== $why['code'] ) {
@@ -1126,6 +1131,9 @@ trait FisHotel_WooCommerce {
                 }
             }
         } elseif ( '' !== $previous || FisHotel_Order_Meta::has( $order, '_fishotel_shipping_date' ) ) {
+            if ( class_exists( 'FisHotel_Pay_Day' ) ) {
+                $order->delete_meta_data( FisHotel_Pay_Day::META_STAFF ); // saved by the delete below
+            }
             FisHotel_Order_Meta::delete( $order, '_fishotel_shipping_date' );
         }
     }

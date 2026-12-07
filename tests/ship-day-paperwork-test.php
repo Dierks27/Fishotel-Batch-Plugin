@@ -294,8 +294,9 @@ class FH_P_Order {
     public function get_items( $types = 'line_item' ) {
         return $this->items;
     }
+    public $refunds = []; // item id => qty refunded
     public function get_qty_refunded_for_item( $id ) {
-        return 0;
+        return -1 * (int) ( $this->refunds[ (int) $id ] ?? 0 ); // WooCommerce reports refunds as negatives
     }
     public function get_customer_note() {
         return '';
@@ -409,8 +410,77 @@ $lines = [
     [ 'name' => 'Invoice - Sam', 'product_name' => 'Invoice - Sam', 'product_id' => 71, 'qty' => 1, 'meta' => [] ],
     [ 'name' => 'Invoice - deleted product', 'product_name' => '', 'product_id' => 0, 'qty' => 1, 'meta' => [] ],
 ];
-check( 'by line name, by product name, by the itemised-invoice meta; once each, in line order', [ 71, 72, 73 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( $lines ), json_encode( FisHotel_Ship_Day_Paperwork::invoice_product_ids( $lines ) ) );
+check( 'by line name or product name; once each, in line order — the fish of an itemised invoice (73) get NO sheet', [ 71, 72 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( $lines ), json_encode( FisHotel_Ship_Day_Paperwork::invoice_product_ids( $lines ) ) );
 check( 'no "Invoice" product → no product sheet', [] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( [ $lines[0] ] ) );
+
+section( 'an invoice split into one line per fish gets no product sheet (the paper invoice lists the fish)' );
+$split = [
+    [ 'name' => 'Yellow Tang', 'product_name' => '', 'product_id' => 0, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81' ] ],
+    [ 'name' => 'Royal Gramma', 'product_name' => 'Royal Gramma', 'product_id' => 15, 'qty' => 2, 'meta' => [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81' ] ],
+];
+check( 'split fish lines alone: no sheet', [] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( $split ), json_encode( FisHotel_Ship_Day_Paperwork::invoice_product_ids( $split ) ) );
+$split_named = [
+    [ 'name' => 'Invoice correction', 'product_name' => '', 'product_id' => 0, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81' ] ],
+    [ 'name' => 'Invoice correction', 'product_name' => 'Old Invoice Goby', 'product_id' => 16, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81' ] ],
+    [ 'name' => 'Clownfish', 'product_name' => 'Invoice - shop pick', 'product_id' => 17, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => 'yes', '_fh_invoice_product_id' => '81' ] ],
+];
+check( 'a split fish line whose own name or shop product has the word "Invoice": still no sheet (no wrong sheet for its shop product either)', [] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( $split_named ), json_encode( FisHotel_Ship_Day_Paperwork::invoice_product_ids( $split_named ) ) );
+// The kept line exactly as the theme writes it (attach_fallback): it carries its own product id and the fish snapshot.
+$kept_meta = [ '_fh_invoice_product_id' => '82', '_fh_invoice_lines' => '[{"name":"Flame Angel","qty":1,"price":"0","kind":"fish"}]', 'Includes' => 'Flame Angel x1' ];
+$kept      = [ 'name' => 'Pat Invoice (12/7/26)', 'product_name' => 'Pat Invoice (12/7/26)', 'product_id' => 82, 'qty' => 1, 'meta' => $kept_meta ];
+check( 'an invoice kept as ONE line still gets its sheet, as before', [ 82 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( [ $kept ] ) );
+check( 'one box holding a split invoice and a kept-whole invoice: only the kept-whole one gets a sheet', [ 82 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( array_merge( $split_named, [ $kept ], $split ) ), json_encode( FisHotel_Ship_Day_Paperwork::invoice_product_ids( array_merge( $split_named, [ $kept ], $split ) ) ) );
+$flag_lines = [ [ 'name' => 'Invoice - Lee', 'product_name' => 'Invoice - Lee', 'product_id' => 83, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => '0' ] ], [ 'name' => 'Invoice - Kim', 'product_name' => 'Invoice - Kim', 'product_id' => 86, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => '' ] ] ];
+check( 'the split flag only counts when set: "0" or empty is an ordinary line (each line gets its own sheet)', [ 83, 86 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( $flag_lines ), json_encode( FisHotel_Ship_Day_Paperwork::invoice_product_ids( $flag_lines ) ) );
+$inv82 = new FH_P_Product( 82, 'Pat Invoice (12/7/26)' );
+$inv_order = new FH_P_Order( 301, 'processing', [], [
+    1 => new FH_P_Item( 1, 'Invoice correction', 1, null, [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81' ] ),
+    2 => new FH_P_Item( 2, 'Pat Invoice (12/7/26)', 1, $inv82, $kept_meta ),
+    3 => new FH_P_Item( 3, 'Yellow Tang', 1, null, [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81' ] ),
+    4 => new FH_P_Item( 4, 'Clownfish', 1, new FH_P_Product( 17, 'Invoice - shop pick' ), [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81' ] ),
+] );
+check( 'read from a real order\'s lines (order_lines()): only the kept-whole invoice', [ 82 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( FisHotel_Ship_Day_Paperwork::order_lines( $inv_order ) ), json_encode( FisHotel_Ship_Day_Paperwork::order_lines( $inv_order ) ) );
+check( 'order_lines() reads the split flag: a split fish line whose shop product is named "Invoice …" gives no sheet', [ '1', '1', '1' ] === array_values( array_filter( array_map( function ( $l ) { return $l['meta']['_fh_invoice_fish']; }, FisHotel_Ship_Day_Paperwork::order_lines( $inv_order ) ) ) ) && ! in_array( 17, FisHotel_Ship_Day_Paperwork::invoice_product_ids( FisHotel_Ship_Day_Paperwork::order_lines( $inv_order ) ), true ) );
+
+section( 'the same invoice split AND still on the order as one "Invoice" line: no sheet (as on the pick list)' );
+$leftover = [ 'name' => 'Kim Invoice', 'product_name' => 'Kim Invoice', 'product_id' => 81, 'qty' => 1, 'meta' => [] ];
+check( 'the leftover "Invoice" line of invoice 81, whose fish are split on this order: no sheet', [] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( array_merge( $split, [ $leftover ] ) ), json_encode( FisHotel_Ship_Day_Paperwork::invoice_product_ids( array_merge( $split, [ $leftover ] ) ) ) );
+check( 'also when the leftover line comes first', [] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( array_merge( [ $leftover ], $split ) ) );
+check( 'a split line that already shipped still says its invoice is split (the pick list reads it the same way)', [] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( [ [ 'name' => 'Yellow Tang', 'product_name' => '', 'product_id' => 0, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81', '_fishotel_line_status' => 'shipped' ] ], $leftover ] ) );
+check( 'another invoice kept as one line on the same order still gets its sheet', [ 82 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( array_merge( $split, [ $leftover, $kept ] ) ), json_encode( FisHotel_Ship_Day_Paperwork::invoice_product_ids( array_merge( $split, [ $leftover, $kept ] ) ) ) );
+check( 'only a line with the split flag names a split invoice: the kept line\'s own invoice id does not hide it', [ 82 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( [ $kept, $kept ] ) );
+check( 'a line whose split flag is "0" or empty names no split invoice: the kept line keeps its sheet', [ 82 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( [ [ 'name' => 'Yellow Tang', 'product_name' => '', 'product_id' => 0, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => '0', '_fh_invoice_product_id' => '82' ] ], [ 'name' => 'Mandarin', 'product_name' => '', 'product_id' => 0, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => '', '_fh_invoice_product_id' => '82' ] ], $kept ] ) );
+check( 'a split line with no invoice id hides no kept line', [ 81 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( [ [ 'name' => 'Yellow Tang', 'product_name' => '', 'product_id' => 0, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => '1' ] ], $leftover ] ) );
+$inv81 = new FH_P_Product( 81, 'Kim Invoice' );
+$left_order = new FH_P_Order( 302, 'processing', [], [
+    1 => new FH_P_Item( 1, 'Yellow Tang', 1, null, [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81' ] ),
+    2 => new FH_P_Item( 2, 'Kim Invoice', 1, $inv81 ),
+    3 => new FH_P_Item( 3, 'Pat Invoice (12/7/26)', 1, $inv82, $kept_meta ),
+] );
+check( 'read from a real order: only the kept-whole invoice 82', [ 82 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( FisHotel_Ship_Day_Paperwork::order_lines( $left_order ) ), json_encode( FisHotel_Ship_Day_Paperwork::order_lines( $left_order ) ) );
+
+section( 'an invoice is found by its name OR its "invoices" shop category (as the theme and the pick list find it)' );
+$cat_only = [ 'name' => 'Group order Dec', 'product_name' => 'Group order Dec', 'product_id' => 84, 'qty' => 1, 'meta' => [ '_fh_invoice_product_id' => '84' ], 'categories' => [ 'invoices' ] ];
+check( 'kept as one line, in the "invoices" category, no "Invoice" in its name: gets its sheet', [ 84 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( [ $cat_only ] ) );
+check( 'the category match ignores case and spaces', [ 84 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( [ [ 'categories' => [ ' Invoices ' ] ] + $cat_only ] ) );
+check( 'a product in another category, no "Invoice" in its name: no sheet', [] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( [ [ 'categories' => [ 'quarantined-fish' ] ] + $cat_only ] ) );
+check( 'a split fish line whose shop product is in the "invoices" category: still no sheet', [] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( [ [ 'meta' => [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '84' ] ] + $cat_only ] ) );
+check( 'a category-only invoice split on the same order: its leftover line gets no sheet', [] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( [ [ 'name' => 'Yellow Tang', 'product_name' => '', 'product_id' => 0, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '84' ] ], $cat_only ] ) );
+$cat_order = new FH_P_Order( 303, 'processing', [], [
+    1 => new FH_P_Item( 1, 'Group order Dec', 1, new FH_P_Product( 84, 'Group order Dec' ), [ '_fh_invoice_product_id' => '84' ] ),
+    2 => new FH_P_Item( 2, 'Hectors Goby', 1, new FH_P_Product( 10, 'Hectors Goby' ) ),
+] );
+check( 'read from a real order: order_lines() gives each line its product\'s category slugs', [ [ 'invoices' ], [ 'quarantined-fish' ] ] === array_map( function ( $l ) { return $l['categories']; }, FisHotel_Ship_Day_Paperwork::order_lines( $cat_order ) ) && [ 84 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( FisHotel_Ship_Day_Paperwork::order_lines( $cat_order ) ) );
+
+section( 'order_lines(): refunds count, as on the pick list' );
+$ref_order = new FH_P_Order( 304, 'processing', [], [
+    1 => new FH_P_Item( 1, 'Pat Invoice (12/7/26)', 1, $inv82, $kept_meta ),
+    2 => new FH_P_Item( 2, 'Invoice - Sam', 2, new FH_P_Product( 71, 'Invoice - Sam' ) ),
+] );
+$ref_order->refunds = [ 1 => 1, 2 => 1 ];
+check( 'a fully refunded invoice line: qty 0, no sheet; a part-refunded one keeps its sheet', [ 0, 1 ] === array_map( function ( $l ) { return $l['qty']; }, FisHotel_Ship_Day_Paperwork::order_lines( $ref_order ) ) && [ 71 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( FisHotel_Ship_Day_Paperwork::order_lines( $ref_order ) ) );
+check( 'the settings panel says which invoices get a product sheet', false !== strpos( FisHotel_Ship_Day_Paperwork::panel_html( FisHotel_Ship_Day_Paperwork::normalize_settings( false ), [] ), 'an invoice that checkout split into one line per fish gets no product sheet' ) );
+check( 'the file header and the comment no longer say every invoice gets a sheet', false === strpos( file_get_contents( dirname( __DIR__ ) . '/includes/class-ship-day-paperwork.php' ), 'or when it is one fish of an' ) && false !== strpos( file_get_contents( dirname( __DIR__ ) . '/includes/class-ship-day-paperwork.php' ), 'kept as one line' ) );
 
 section( 'product sheet lines and price' );
 check( 'list items, entities decoded', [ 'Hectors Goby x1 — $39', 'Yellow Tang x2 — $90' ] === FisHotel_Ship_Day_Paperwork::sheet_lines( '<ul><li>Hectors Goby x1 &#8212; $39</li><li><strong>Yellow Tang</strong> x2 &mdash; $90</li></ul>' ) );
@@ -560,6 +630,43 @@ $GLOBALS['fh_orders'][104]->meta['_fishotel_fulfillment_sources'] = '201,202,203
 $plan6 = FisHotel_Ship_Day_Paperwork::plan( '2026-11-21' );
 check( 'a day with no orders: no boxes, no pages', is_array( $plan6 ) && [] === $plan6['boxes'] && null === $plan6['pages'] );
 check( 'a bad date: an error, not a plan', FisHotel_Ship_Day_Paperwork::plan( '2026-13-01' ) instanceof WP_Error );
+section( 'plan: split invoices, a deleted invoice product and refunds (Wednesday, November 25)' );
+$saved_orders   = $GLOBALS['fh_orders'];
+$saved_products = $GLOBALS['fh_products'];
+$wed            = [ '_fishotel_shipping_date' => '2026-11-25' ];
+$inv81p         = new FH_P_Product( 81, 'Kim Invoice', '<ul><li>Yellow Tang x1</li></ul>' );
+$inv82p         = new FH_P_Product( 82, 'Pat Invoice (12/7/26)', '<ul><li>Flame Angel x1</li></ul>' );
+$inv77gone      = new FH_P_Product( 77, 'Lou Invoice (deleted since)' );
+$GLOBALS['fh_products'] = [ 10 => $goby, 71 => $inv71, 81 => $inv81p, 82 => $inv82p ]; // 77 is gone from the shop
+$GLOBALS['fh_orders']   = [
+    111 => new FH_P_Order( 111, 'processing', $wed, [ 1 => new FH_P_Item( 1, 'Lou Invoice (deleted since)', 1, $inv77gone ), 2 => new FH_P_Item( 2, 'Hectors Goby', 1, $goby ) ] ),
+    112 => new FH_P_Order( 112, 'fulfillment', $wed + [ '_fishotel_is_fulfillment' => '1', '_fishotel_fulfillment_sources' => '211,212' ], [ 1 => new FH_P_Item( 1, 'Copy of a fish', 1, $goby ) ] ),
+    113 => new FH_P_Order( 113, 'processing', $wed, [ 1 => new FH_P_Item( 1, 'Invoice - Sam', 1, $inv71 ), 2 => new FH_P_Item( 2, 'Hectors Goby', 1, $goby ) ] ),
+    211 => new FH_P_Order( 211, 'processing', [ '_fishotel_fulfilled_by_order' => '112' ], [
+        1 => new FH_P_Item( 1, 'Yellow Tang', 1, null, [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81', '_fh_invoice_title' => 'Kim Invoice' ] ),
+        2 => new FH_P_Item( 2, 'Kim Invoice', 1, $inv81p ),
+    ] ),
+    212 => new FH_P_Order( 212, 'processing', [ '_fishotel_fulfilled_by_order' => '112' ], [ 1 => new FH_P_Item( 1, 'Pat Invoice (12/7/26)', 1, $inv82p, $kept_meta ) ] ),
+];
+$GLOBALS['fh_orders'][113]->refunds = [ 1 => 1 ];
+$GLOBALS['fh_options'] = [ 'fishotel_ship_day_paperwork' => [ 'acclimation_id' => 501, 'labels_id' => 502, 'label_copies' => 2 ] ];
+$GLOBALS['fh_writes']  = 0;
+$planw = FisHotel_Ship_Day_Paperwork::plan( '2026-11-25' );
+$bw    = [];
+foreach ( $planw['boxes'] as $b ) {
+    $bw[ strtok( $b['label'], ' ' ) . ' ' . substr( strtok( ' ' ), 0 ) ] = $b;
+}
+check( 'three boxes: #111, the combined box #112, #113', [ 'Order #111', 'Order #112', 'Order #113' ] === array_keys( $bw ), json_encode( array_keys( $bw ) ) );
+check( 'combined box: invoice 81 split on source #211 gets no sheet (nor its leftover line); the kept-whole 82 on #212 does', [ 82 ] === $bw['Order #112']['sheets'] && [ 211, 212 ] === array_map( function ( $i ) { return $i['order_id']; }, $bw['Order #112']['invoices'] ), json_encode( $bw['Order #112'] ) );
+check( 'a deleted invoice product: no sheet in the box, and not in the file\'s sheets', [] === $bw['Order #111']['sheets'] && ! isset( ( (array) $planw['sheets'] )['77'] ), json_encode( $bw['Order #111'] ) );
+check( 'a deleted invoice product: one plain warning naming the order and the product', 1 === count( preg_grep( '/^Order #111: invoice product #77 no longer exists — no product sheet for it\.$/', $planw['warnings'] ) ), json_encode( $planw['warnings'] ) );
+check( 'a fully refunded invoice line: no sheet', [] === $bw['Order #113']['sheets'] );
+check( 'the file\'s sheets: only the kept-whole invoice 82', [ '82' ] === array_map( 'strval', array_keys( (array) $planw['sheets'] ) ), json_encode( array_keys( (array) $planw['sheets'] ) ) );
+check( 'labels and acclimation sheets for every box stay (settings files found, 2 labels per box)', 501 === $planw['acclimation']['id'] && 502 === $planw['labels']['id'] && 2 === $planw['label_copies'] && 3 === count( $planw['boxes'] ) );
+check( 'still nothing made, numbered or written', 0 === $GLOBALS['fh_wpo_doc_calls'] && 0 === $GLOBALS['fh_writes'] );
+$GLOBALS['fh_orders']   = $saved_orders;
+$GLOBALS['fh_products'] = $saved_products;
+
 
 /* ── AJAX, settings form, page ────────────────────────────────────── */
 

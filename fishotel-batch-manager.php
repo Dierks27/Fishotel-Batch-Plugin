@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.40 - A fish never goes on sale at $0.00 because its Master Fish has no Selling Price: an empty, 0 or not-a-number Selling Price (Master Fish screen, Import Master Prices, Create Woo Product) leaves the shop product's price as it is and says so on the screen; a real price still copies; "Fish for sale at $0.00" list (also below $0) on the Master Fish Library and Batch HQ
- * Version:           10.40
+ * Description:       v10.40.2 - Ship Day's "Print the day's paperwork": an invoice split into one line per fish at checkout no longer gets an invoice product sheet on the RX106HD, nor does a leftover "Invoice" line for that invoice on the same order (its paper invoice already lists every fish); an invoice kept as one line (found by its name or its "invoices" category) still gets its sheet; labels, acclimation sheets and weather page unchanged; the printed pick list (page and PDF) prints the tank beside each fish when FisHotel Tools knows it — "Tank 121", "Tank 121 (2) · Tank 204 (1)", the building only when there is more than one, "Tank not known" in grey for a fish with no known tank, never for goods; after a refund the tank is the one the Clean Room's Pull today names; the legend says where to fix "Tank not known" (Clean Room, To do tab, Pull today, "It is in a tank already"); on a phone and in the PDF a tank never splits from its number and the dot between two tanks never stands alone; without FisHotel Tools 0.46.28.1 the list is as before
+ * Version:           10.40.2
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
  */
@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'FISHOTEL_VERSION', '10.40' );
+define( 'FISHOTEL_VERSION', '10.40.2' );
 define( 'FISHOTEL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FISHOTEL_PLUGIN_FILE', __FILE__ );
 
@@ -21,6 +21,7 @@ require_once FISHOTEL_PLUGIN_DIR . 'includes/class-delivery-rules.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-order-meta.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-holidays.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-pickup.php';
+require_once FISHOTEL_PLUGIN_DIR . 'includes/class-pay-day.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-selling-price.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-zero-price.php';
 require_once FISHOTEL_PLUGIN_DIR . 'includes/class-ship-day.php';
@@ -206,7 +207,6 @@ class FisHotel_Batch_Manager {
         add_action( 'admin_post_fishotel_mark_deposit_paid', [$this, 'mark_deposit_paid_handler'] );
         add_action( 'admin_post_fishotel_mark_deposit_unpaid', [$this, 'mark_deposit_unpaid_handler'] );
         add_action( 'admin_post_fishotel_fully_delete_deposit', [$this, 'fully_delete_deposit_handler'] );
-        add_action( 'admin_post_fishotel_reset_test_data', [$this, 'reset_test_data_handler'] );
         add_action( 'admin_post_fishotel_create_test_requests', [$this, 'create_test_requests_handler'] );
         add_action( 'admin_post_fishotel_export_order_excel', [$this, 'export_order_excel'] );
         add_action( 'admin_post_fishotel_ship_day_paperwork_settings', [$this, 'save_ship_day_paperwork_settings'] );
@@ -1150,6 +1150,7 @@ new FisHotel_GitHub_Updater( __FILE__ );
 FisHotel_Delivery_Rules::register_hooks(); // rebuild the memoised rules when a fishotel_shipping_* option changes
 FisHotel_Holidays::register_hooks();       // UPS holidays closed by rule: added to what readers of the blocked dates get (10.39)
 FisHotel_Pickup::register_hooks();         // rebuild the pickup rules when a pickup or shipping option changes (10.39)
+FisHotel_Pay_Day::register();              // the "pay for order" page asks for a new delivery day when the saved one has passed (10.40.1)
 
 register_activation_hook( __FILE__, function() {
     if ( ! wp_next_scheduled( 'fishotel_verification_cron' ) ) {
