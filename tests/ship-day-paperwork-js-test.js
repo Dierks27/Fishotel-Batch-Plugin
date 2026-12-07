@@ -283,6 +283,12 @@ async function main() {
         check('a run not kept whole still wraps word by word (every other cell as before)', JSON.stringify(loose) === JSON.stringify(['Building|300,|Tank', '311']), JSON.stringify(loose));
         var wide = texts(paper.layoutRuns(kit, [{ t: 'Tank not known (1)', s: 'tag', k: 1 }], kit.styles.tag.font.widthOfTextAtSize('Tank not', 8.25)));
         check('a kept run wider than the whole cell still wraps rather than run off the page', wide.length > 1, JSON.stringify(wide));
+        // 10.41: the tank stands on its own line under the fish and its bag; building and tank are ONE kept run.
+        var cell = kit.styles.n.font.widthOfTextAtSize('Sample Hawkfish', 9) + kit.styles.tagb.font.widthOfTextAtSize('Bag: Medium bag', 8.25) + 30;
+        var line = texts(paper.layoutRuns(kit, [{ t: 'Sample Hawkfish', s: 'n' }, { t: 'Bag: Medium bag', s: 'bag' }, { br: 1 }, { t: 'Building 300, Tank 321', s: 'tagb', k: 1 }, { br: 1 }, { t: 'from Sample Invoice', s: 'sub' }], cell));
+        check('fish and bag on the first line, "Building 300, Tank 321" whole on the next, "from" under it', JSON.stringify(line) === JSON.stringify(['Sample|Hawkfish|Bag: Medium bag', 'Building 300, Tank 321', 'from|Sample|Invoice']), JSON.stringify(line));
+        var two = texts(paper.layoutRuns(kit, [{ t: 'Sample Goby', s: 'n' }, { br: 1 }, { t: 'Building 300, Tank 321 (2)', s: 'tagb', k: 1 }, { t: '· Building 300, Tank 322 (1)', s: 'tagb', k: 1 }], kit.styles.tagb.font.widthOfTextAtSize('Building 300, Tank 321 (2) · Building', 8.25)));
+        check('two tanks that do not fit on one line wrap only between the tanks, the dot with the second', JSON.stringify(two) === JSON.stringify(['Sample|Goby', 'Building 300, Tank 321 (2)', '· Building 300, Tank 322 (1)']), JSON.stringify(two));
     }
 
     if (process.argv[2]) {

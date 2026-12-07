@@ -83,6 +83,9 @@
  * 'tank' key and the list is exactly as before. Elsewhere (the Today page, the
  * pickup list) rows_for_order() is unchanged. Staff-only: the packing slip that
  * goes in the box never shows it.
+ * 10.41: on the printed list (page and PDF) the tanks stand on their own line
+ * under the fish and its bag (tank_piece(): "Building 300, Tank 321" as one
+ * piece, " · " before a second tank; the line wraps only between tanks).
  *
  * This file has no side effects at load time. The parsing / classification /
  * flag / date / sort / totals helpers are pure static methods with no WordPress
@@ -98,7 +101,7 @@ class FisHotel_Ship_Day {
     const NONCE_ACTION = 'fishotel_ship_day';
 
     /** The legend's words for the tank beside a fish (10.40.2). */
-    const TANK_LEGEND = 'Tank: the tank the fish is reserved in (FisHotel Tools, Clean Room) · Tank not known: no tank is on record for that fish — find it by name, then open the Clean Room, To do tab, Pull today, and under "It is in a tank already" pick the tank it is in';
+    const TANK_LEGEND = 'Tank: the tank the fish is reserved in (FisHotel Tools, Systems) · Tank not known: no tank is on record for that fish — find it by name, then open Systems, To do tab, the list of fish that ship today, and under "It is in a tank already" pick the tank it is in';
     const LIMIT        = 200;
     const LOOKAHEAD    = 21;
 
@@ -1366,21 +1369,20 @@ class FisHotel_Ship_Day {
     }
 
     /**
-     * One part's pieces for the page: the dot before a second tank is held to
-     * it, and each piece is kept on one line (.fh-sd-tank > span).
+     * One part as printed on the tank line (10.41): the building and its tank
+     * as ONE piece ("Building 300, Tank 321" never breaks after the comma),
+     * the dot before a second tank held to it. The tank line stands under the
+     * fish and its bag; it wraps only between tanks.
      *
      * @param array $part  tank_parts() entry.
      * @param bool  $later Not the first part of the row.
-     * @return string[] Plain-text pieces.
+     * @return string Plain text.
      */
-    private static function tank_pieces( $part, $later ) {
-        $lead   = isset( $part['lead'] ) ? (string) $part['lead'] : '';
-        $what   = isset( $part['what'] ) ? (string) $part['what'] : (string) ( $part['text'] ?? '' );
-        $pieces = '' !== $lead ? [ $lead, $what ] : [ $what ];
-        if ( $later ) {
-            $pieces[0] = '· ' . $pieces[0];
-        }
-        return $pieces;
+    private static function tank_piece( $part, $later ) {
+        $lead  = isset( $part['lead'] ) ? (string) $part['lead'] : '';
+        $what  = isset( $part['what'] ) ? (string) $part['what'] : (string) ( $part['text'] ?? '' );
+        $piece = '' !== $lead ? $lead . ' ' . $what : $what;
+        return $later ? '· ' . $piece : $piece;
     }
 
     /**
@@ -1865,13 +1867,9 @@ class FisHotel_Ship_Day {
                     $tanks = true;
                     $spans = [];
                     foreach ( array_values( $row['tank'] ) as $i => $part ) {
-                        $inner = [];
-                        foreach ( self::tank_pieces( $part, $i > 0 ) as $piece ) {
-                            $inner[] = '<span>' . str_replace( '·', '&middot;', esc_html( $piece ) ) . '</span>';
-                        }
-                        $spans[] = '<span class="fh-sd-tank' . ( empty( $part['known'] ) ? ' fh-sd-tank--unknown' : '' ) . '">' . implode( ' ', $inner ) . '</span>';
+                        $spans[] = '<span class="fh-sd-tank' . ( empty( $part['known'] ) ? ' fh-sd-tank--unknown' : '' ) . '">' . str_replace( '·', '&middot;', esc_html( self::tank_piece( $part, $i > 0 ) ) ) . '</span>';
                     }
-                    $name .= ' ' . implode( ' ', $spans );
+                    $name .= '<br>' . implode( ' ', $spans ); // its own line, under the fish and its bag
                 }
                 if ( '' !== $row['sub'] ) {
                     $name .= '<br><span class="fh-sd-sublabel">from ' . esc_html( $row['sub'] ) . '</span>';
@@ -1972,12 +1970,11 @@ class FisHotel_Ship_Day {
                     $fish[]  = [ 't' => 'Bag: ' . $row['bag'], 's' => 'bag' ];
                 }
                 if ( ! empty( $row['tank'] ) && is_array( $row['tank'] ) ) {
-                    $tanks = true;
+                    $tanks  = true;
+                    $fish[] = [ 'br' => 1 ]; // the tank line: under the fish and its bag
                     foreach ( array_values( $row['tank'] ) as $i => $part ) {
-                        foreach ( self::tank_pieces( $part, $i > 0 ) as $piece ) {
-                            // k: kept whole by paperwork.js — "Tank" never apart from its number.
-                            $fish[] = [ 't' => $piece, 's' => empty( $part['known'] ) ? 'tag' : 'tagb', 'k' => 1 ];
-                        }
+                        // k: kept whole by paperwork.js — the building with its tank, "Tank" with its number.
+                        $fish[] = [ 't' => self::tank_piece( $part, $i > 0 ), 's' => empty( $part['known'] ) ? 'tag' : 'tagb', 'k' => 1 ];
                     }
                 }
                 if ( '' !== $row['sub'] ) {
