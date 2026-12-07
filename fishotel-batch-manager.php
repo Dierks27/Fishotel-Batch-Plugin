@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.40.1 - A delivery day is taken from a customer's open order only for the logged-in customer, and only a day the shop can still keep: it is the day their combined box keeps, as the theme gives it (works with theme 1.34.1); everybody else gets the ordinary day picker and the ordinary delivery rules; an unpaid order whose delivery day has passed or is no longer offered gets a new day on its pay page before the payment is taken (a group-order invoice order and a day staff arranged are left alone); the test-only "Reset Test Data" button is removed; notes about an order on hold say "take the order off hold"
- * Version:           10.40.1
+ * Description:       v10.40.2 - Ship Day's "Print the day's paperwork": an invoice split into one line per fish at checkout no longer gets an invoice product sheet on the RX106HD (its paper invoice already lists every fish); an invoice kept as one line still gets its sheet; labels, acclimation sheets, pick list and weather page unchanged
+ * Version:           10.40.2
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
  */
@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'FISHOTEL_VERSION', '10.40.1' );
+define( 'FISHOTEL_VERSION', '10.40.2' );
 define( 'FISHOTEL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FISHOTEL_PLUGIN_FILE', __FILE__ );
 

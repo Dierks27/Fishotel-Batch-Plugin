@@ -409,8 +409,34 @@ $lines = [
     [ 'name' => 'Invoice - Sam', 'product_name' => 'Invoice - Sam', 'product_id' => 71, 'qty' => 1, 'meta' => [] ],
     [ 'name' => 'Invoice - deleted product', 'product_name' => '', 'product_id' => 0, 'qty' => 1, 'meta' => [] ],
 ];
-check( 'by line name, by product name, by the itemised-invoice meta; once each, in line order', [ 71, 72, 73 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( $lines ), json_encode( FisHotel_Ship_Day_Paperwork::invoice_product_ids( $lines ) ) );
+check( 'by line name or product name; once each, in line order — the fish of an itemised invoice (73) get NO sheet', [ 71, 72 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( $lines ), json_encode( FisHotel_Ship_Day_Paperwork::invoice_product_ids( $lines ) ) );
 check( 'no "Invoice" product → no product sheet', [] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( [ $lines[0] ] ) );
+
+section( 'an invoice split into one line per fish gets no product sheet (the paper invoice lists the fish)' );
+$split = [
+    [ 'name' => 'Yellow Tang', 'product_name' => '', 'product_id' => 0, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81' ] ],
+    [ 'name' => 'Royal Gramma', 'product_name' => 'Royal Gramma', 'product_id' => 15, 'qty' => 2, 'meta' => [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81' ] ],
+];
+check( 'split fish lines alone: no sheet', [] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( $split ), json_encode( FisHotel_Ship_Day_Paperwork::invoice_product_ids( $split ) ) );
+$split_named = [
+    [ 'name' => 'Invoice correction', 'product_name' => '', 'product_id' => 0, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81' ] ],
+    [ 'name' => 'Invoice correction', 'product_name' => 'Old Invoice Goby', 'product_id' => 16, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81' ] ],
+    [ 'name' => 'Clownfish', 'product_name' => 'Invoice - shop pick', 'product_id' => 17, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => 'yes', '_fh_invoice_product_id' => '81' ] ],
+];
+check( 'a split fish line whose own name or shop product has the word "Invoice": still no sheet (no wrong sheet for its shop product either)', [] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( $split_named ), json_encode( FisHotel_Ship_Day_Paperwork::invoice_product_ids( $split_named ) ) );
+$kept = [ 'name' => 'Pat Invoice (12/7/26)', 'product_name' => 'Pat Invoice (12/7/26)', 'product_id' => 82, 'qty' => 1, 'meta' => [] ];
+check( 'an invoice kept as ONE line still gets its sheet, as before', [ 82 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( [ $kept ] ) );
+check( 'one box holding a split invoice and a kept-whole invoice: only the kept-whole one gets a sheet', [ 82 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( array_merge( $split_named, [ $kept ], $split ) ), json_encode( FisHotel_Ship_Day_Paperwork::invoice_product_ids( array_merge( $split_named, [ $kept ], $split ) ) ) );
+check( 'the split flag only counts when set: "0" or empty is an ordinary line', [ 83 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( [ [ 'name' => 'Invoice - Lee', 'product_name' => 'Invoice - Lee', 'product_id' => 83, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => '0' ] ], [ 'name' => 'Invoice - Lee', 'product_name' => 'Invoice - Lee', 'product_id' => 83, 'qty' => 1, 'meta' => [ '_fh_invoice_fish' => '' ] ] ] ) );
+$inv82 = new FH_P_Product( 82, 'Pat Invoice (12/7/26)' );
+$inv_order = new FH_P_Order( 301, 'processing', [], [
+    1 => new FH_P_Item( 1, 'Invoice correction', 1, null, [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81' ] ),
+    2 => new FH_P_Item( 2, 'Pat Invoice (12/7/26)', 1, $inv82 ),
+    3 => new FH_P_Item( 3, 'Yellow Tang', 1, null, [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81' ] ),
+] );
+check( 'read from a real order\'s lines (order_lines()): only the kept-whole invoice', [ 82 ] === FisHotel_Ship_Day_Paperwork::invoice_product_ids( FisHotel_Ship_Day_Paperwork::order_lines( $inv_order ) ), json_encode( FisHotel_Ship_Day_Paperwork::order_lines( $inv_order ) ) );
+check( 'the settings panel says which invoices get a product sheet', false !== strpos( FisHotel_Ship_Day_Paperwork::panel_html( FisHotel_Ship_Day_Paperwork::normalize_settings( false ), [] ), 'an invoice that checkout split into one line per fish gets no product sheet' ) );
+check( 'the file header and the comment no longer say every invoice gets a sheet', false === strpos( file_get_contents( dirname( __DIR__ ) . '/includes/class-ship-day-paperwork.php' ), 'or when it is one fish of an' ) && false !== strpos( file_get_contents( dirname( __DIR__ ) . '/includes/class-ship-day-paperwork.php' ), 'kept as one line' ) );
 
 section( 'product sheet lines and price' );
 check( 'list items, entities decoded', [ 'Hectors Goby x1 — $39', 'Yellow Tang x2 — $90' ] === FisHotel_Ship_Day_Paperwork::sheet_lines( '<ul><li>Hectors Goby x1 &#8212; $39</li><li><strong>Yellow Tang</strong> x2 &mdash; $90</li></ul>' ) );

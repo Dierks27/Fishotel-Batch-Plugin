@@ -10,7 +10,9 @@
  *       request its Create PDF → Invoice button makes), one acclimation sheet;
  *       then the pick list and the weather overview.
  *   RX106HD_shipday_<ship date>.pdf  per box: the shipping labels N times, then
- *       a product sheet for each "Invoice" product in the box.
+ *       a product sheet for each "Invoice" product in the box that is still
+ *       kept as one line (the server's plan decides; an invoice split into
+ *       one line per fish has none).
  *
  * Invoices are fetched one at a time, in box order, and copied in as they
  * arrive, so no request is large and the page shows progress. A file that is
