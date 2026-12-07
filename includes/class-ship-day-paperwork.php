@@ -519,8 +519,17 @@ class FisHotel_Ship_Day_Paperwork {
         $dests  = [];
         $boxes  = [];
         $sheets = [];
-        foreach ( $loaded['orders'] as $order ) {
-            $dest    = FisHotel_Ship_Day::build_destination( $order, $ymd );
+        $built  = [];
+        FisHotel_Ship_Day::tanks_begin( $loaded['orders'] ); // the tank beside each fish, as on the printed pick list
+        try {
+            foreach ( $loaded['orders'] as $order ) {
+                $built[] = FisHotel_Ship_Day::build_destination( $order, $ymd );
+            }
+        } finally {
+            FisHotel_Ship_Day::tanks_end();
+        }
+        foreach ( $loaded['orders'] as $index => $order ) {
+            $dest    = $built[ $index ];
             $dests[] = $dest;
             $in_box  = FisHotel_Ship_Day::box_orders( $order );
             $status  = method_exists( $order, 'get_status' ) ? (string) $order->get_status() : '';

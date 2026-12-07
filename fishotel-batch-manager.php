@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.40.2 - Ship Day's "Print the day's paperwork": an invoice split into one line per fish at checkout no longer gets an invoice product sheet on the RX106HD, nor does a leftover "Invoice" line for that invoice on the same order (its paper invoice already lists every fish); an invoice kept as one line (found by its name or its "invoices" category) still gets its sheet; labels, acclimation sheets, pick list and weather page unchanged
+ * Description:       v10.40.2 - Ship Day's "Print the day's paperwork": an invoice split into one line per fish at checkout no longer gets an invoice product sheet on the RX106HD, nor does a leftover "Invoice" line for that invoice on the same order (its paper invoice already lists every fish); an invoice kept as one line (found by its name or its "invoices" category) still gets its sheet; labels, acclimation sheets and weather page unchanged; the printed pick list (page and PDF) prints the tank beside each fish when FisHotel Tools knows it — "Tank 121", "Tank 121 (2) · Tank 204 (1)", the building only when there is more than one, "Tank not known" in grey for a fish with no known tank, never for goods; without FisHotel Tools 0.46.28.1 the list is as before
  * Version:           10.40.2
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
