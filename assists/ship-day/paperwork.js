@@ -587,7 +587,7 @@
             out.rx = await rx.save();
         } else if (plan.kind !== 'pickups') { // a pickup has no label printer file at all
 
-            warnings.push('Nothing to print on the RX106HD (no shipping-labels PDF and no "Invoice" products).');
+            warnings.push('Nothing to print on the RX106HD: no shipping-labels file, and no invoice kept as one line that needs a product sheet. For labels, choose the shipping-labels PDF under Paperwork settings and press Print the day\u2019s paperwork again.');
         }
         return out;
     }

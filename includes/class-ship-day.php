@@ -1137,8 +1137,8 @@ class FisHotel_Ship_Day {
         return $meta;
     }
 
-    /** Category slugs of a product (its parent for variations). */
-    private static function product_category_slugs( $product ) {
+    /** Category slugs of a product (its parent for variations). Public for the paperwork's invoice test (10.40.2). */
+    public static function product_category_slugs( $product ) {
         if ( ! is_object( $product ) || ! function_exists( 'get_the_terms' ) ) {
             return [];
         }

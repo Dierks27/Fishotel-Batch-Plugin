@@ -227,6 +227,7 @@ async function main() {
     b = await L.PDFDocument.load(out.brother);
     check('Brother: only the pick list and weather overview are left', b.getPages().every(function (pg) { return nameOf(pg) === 'drawn'; }) && b.getPageCount() >= 2);
     check('RX106HD: nothing to print → no file, a plain warning', out.rx === null && out.warnings.some(function (w) { return /^Nothing to print on the RX106HD/.test(w); }));
+    check('that warning says what to do and does not say the day has no invoices', out.warnings.some(function (w) { return /^Nothing to print on the RX106HD/.test(w) && /choose the shipping-labels PDF under Paperwork settings/.test(w) && !/no "Invoice" products/.test(w); }), JSON.stringify(out.warnings));
     check('the unreadable labels file: a warning', out.warnings.some(function (w) { return /^The shipping labels PDF \(Gone\) could not be read/.test(w); }));
     var p4 = basePlan();
     p4.boxes.forEach(function (bx) { bx.invoices = []; });

@@ -44,23 +44,25 @@ class FisHotel_Reorder_Checkout_Lock {
 }
 
 /**
- * A checkout on Tuesday, December 1, 2026 (delivery days Tuesday to Thursday,
+ * A checkout on Tuesday, December 1, 2099 (delivery days Tuesday to Thursday,
  * two days of notice) with one fish in the cart. $user = the logged-in
  * account id, 0 for a visitor who is not logged in. $email = the e-mail
  * WooCommerce holds for this visitor. The open orders: #7101 of account 7,
  * #7102 placed without an account by guest@example.test — both for Friday,
  * December 4, a day the picker never offers (so the day in a page can only
- * come from the open order).
+ * come from the open order). The year is far ahead on purpose: the plugin
+ * only takes an open order's day that has not passed by the real clock, so
+ * a day in 2026 made this file fail once that day had passed.
  */
 function at_checkout( $user, $email ) {
-    fh_t_world( [ 'options' => [ 'fishotel_pickup_enabled' => '0' ] ] );
+    fh_t_world( [ 'now' => '2099-12-01 09:00:00', 'options' => [ 'fishotel_pickup_enabled' => '0' ] ] );
     $GLOBALS['fh_t']['user'] = (int) $user;
     WC()->customer->email    = $email;
     $GLOBALS['fh_asked']     = [];
     $GLOBALS['fh_open']      = [
-        'id:7'                     => new WC_Order( 7101, 'processing', [ '_fishotel_shipping_date' => '2026-12-04' ] ),
-        'email:guest@example.test' => new WC_Order( 7102, 'processing', [ '_fishotel_shipping_date' => '2026-12-04' ] ),
-        'email:seven@example.test' => new WC_Order( 7101, 'processing', [ '_fishotel_shipping_date' => '2026-12-04' ] ),
+        'id:7'                     => new WC_Order( 7101, 'processing', [ '_fishotel_shipping_date' => '2099-12-04' ] ),
+        'email:guest@example.test' => new WC_Order( 7102, 'processing', [ '_fishotel_shipping_date' => '2099-12-04' ] ),
+        'email:seven@example.test' => new WC_Order( 7101, 'processing', [ '_fishotel_shipping_date' => '2099-12-04' ] ),
     ];
 }
 function field( $host ) {
@@ -90,27 +92,27 @@ foreach ( [ 'guest@example.test' => 'a customer who ordered without an account',
     same( 'the look-up is never asked about an e-mail address', [], $GLOBALS['fh_asked'] );
     $html = field( $host );
     check( 'the ordinary day picker is printed', false !== strpos( $html, '<select name="fishotel_shipping_date"' ) && false !== strpos( $html, 'Select Delivery Day' ), $html );
-    check( 'the other order\'s day is nowhere in the page', false === strpos( $html, '2026-12-04' ) && false === strpos( $html, 'December 4' ), $html );
+    check( 'the other order\'s day is nowhere in the page', false === strpos( $html, '2099-12-04' ) && false === strpos( $html, 'December 4' ), $html );
     check( 'no hidden day field', false === strpos( $html, 'type="hidden" name="fishotel_shipping_date"' ), $html );
-    same( 'that day, sent by hand, meets the ordinary delivery rules (first check)', $friday, first_validator( $host, '2026-12-04' ) );
+    same( 'that day, sent by hand, meets the ordinary delivery rules (first check)', $friday, first_validator( $host, '2099-12-04' ) );
     at_checkout( 0, $email );
-    same( 'and the second check', [ 'shipping_date' => [ $friday[0][1] ] ], second_validator( $host, '2026-12-04' ) );
+    same( 'and the second check', [ 'shipping_date' => [ $friday[0][1] ] ], second_validator( $host, '2099-12-04' ) );
     same( 'still never asked about an e-mail address', [], $GLOBALS['fh_asked'] );
 }
 
 section( 'Logged in as account 7, who has open order #7101 for December 4 (exactly as before)' );
 at_checkout( 7, 'seven@example.test' );
-same( 'their open order\'s day is used', '2026-12-04', $host->fishotel_pickup_inherited_date() );
+same( 'their open order\'s day is used', '2099-12-04', $host->fishotel_pickup_inherited_date() );
 same( 'the look-up is asked about the account, once', [ 7 ], $GLOBALS['fh_asked'] );
 $html = field( $host );
-check( 'the day is shown, read-only, with the hidden field', false !== strpos( $html, '<input type="hidden" name="fishotel_shipping_date" value="2026-12-04" />' ) && false !== strpos( $html, 'Friday, December 4, 2026' ), $html );
+check( 'the day is shown, read-only, with the hidden field', false !== strpos( $html, '<input type="hidden" name="fishotel_shipping_date" value="2099-12-04" />' ) && false !== strpos( $html, 'Friday, December 4, 2099' ), $html );
 check( 'no day picker', false === strpos( $html, '<select name="fishotel_shipping_date"' ), $html );
 FisHotel_Reorder_Checkout_Lock::$anchor = $GLOBALS['fh_open']['id:7'];
-same( 'with the theme\'s card on the page: only the hidden field', '<input type="hidden" name="fishotel_shipping_date" value="2026-12-04" />', field( $host ) );
+same( 'with the theme\'s card on the page: only the hidden field', '<input type="hidden" name="fishotel_shipping_date" value="2099-12-04" />', field( $host ) );
 FisHotel_Reorder_Checkout_Lock::$anchor = null;
-same( 'the day is accepted although the picker would not offer it (first check)', [], first_validator( $host, '2026-12-04' ) );
+same( 'the day is accepted although the picker would not offer it (first check)', [], first_validator( $host, '2099-12-04' ) );
 at_checkout( 7, 'seven@example.test' );
-same( 'and the second check', [], second_validator( $host, '2026-12-04' ) );
+same( 'and the second check', [], second_validator( $host, '2099-12-04' ) );
 
 section( 'Logged in as account 8, whose e-mail is the one on another person\'s order placed without an account' );
 at_checkout( 8, 'guest@example.test' );

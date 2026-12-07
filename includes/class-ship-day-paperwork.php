@@ -13,9 +13,11 @@
  *       pick list and the weather overview.
  *   RX106HD_shipday_<ship Y-m-d>.pdf   for every box: the shipping-labels PDF
  *       label_copies times (default 4), then a product sheet for each
- *       "Invoice" product in the box that is still kept as one line. An
- *       invoice split into one line per fish at checkout (theme 1.25+) gets
- *       no sheet (10.40.2): its paper invoice already lists every fish.
+ *       invoice in the box that is still kept as one line ("Invoice" in
+ *       its name, or in the "invoices" category). An invoice split into one
+ *       line per fish at checkout (theme 1.25+) gets no sheet (10.40.2), nor
+ *       does a leftover "Invoice" line for it on the same order: its paper
+ *       invoice already lists every fish.
  *
  * HOW. The server only plans (one AJAX request, plan()): which boxes, which
  * orders' invoices, which static PDFs, which product sheets, and the pick
@@ -170,23 +172,49 @@ class FisHotel_Ship_Day_Paperwork {
         return is_scalar( $name ) && false !== stripos( (string) $name, 'invoice' );
     }
 
+    /** Whether a line's product is in the shop's "invoices" category (slug 'invoices', as the theme and the pick list read it). */
+    public static function is_invoice_category( $slugs ) {
+        foreach ( (array) $slugs as $slug ) {
+            if ( is_scalar( $slug ) && 'invoices' === strtolower( trim( (string) $slug ) ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * The "Invoice" products one order holds, in line order, each once — the
      * products that get a product sheet. $lines are the order's line items as
-     * plain arrays: name, product_name, product_id, qty (after refunds) and
-     * meta (keyed by meta name). A line counts when its own name or its
-     * product's name has the word Invoice: an invoice kept as one line (the
-     * theme kept it whole, or an order paid before invoices were split).
+     * plain arrays: name, product_name, product_id, variation_id, categories
+     * (the product's category slugs), qty (after refunds) and meta (keyed by
+     * meta name). A line counts when its own name or its product's name has
+     * the word Invoice, or its product is in the "invoices" category: an
+     * invoice kept as one line (the theme kept it whole, or an order paid
+     * before invoices were split).
      * A line that is one fish of an invoice split at checkout (theme 1.25+:
      * _fh_invoice_fish) is skipped outright (10.40.2): the paper invoice
      * already lists that fish, so a sheet would only repeat it — also when
      * the fish line's own name or shop product happens to say "Invoice".
+     * An "Invoice" line whose invoice (_fh_invoice_product_id of a split
+     * line on the same order) is split on this order is skipped too: its
+     * fish are already listed, and the pick list drops that line the same way.
      * Lines that already shipped (_fishotel_line_status shipped), never ship
      * (na) or are fully refunded are skipped, as on the pick list.
      *
      * @return int[]
      */
     public static function invoice_product_ids( array $lines ) {
+        // The invoices split into fish lines on this order (every split line, shipped or not, as the pick list reads them).
+        $split = [];
+        foreach ( $lines as $line ) {
+            $meta = is_array( $line ) && isset( $line['meta'] ) && is_array( $line['meta'] ) ? $line['meta'] : [];
+            if ( FisHotel_Ship_Day::is_truthy_meta( $meta[ FisHotel_Ship_Day::META_INV_FISH ] ?? '' ) ) {
+                $inv = (int) FisHotel_Ship_Day::scalar_meta( $meta[ FisHotel_Ship_Day::META_INV_PRODUCT_ID ] ?? '' );
+                if ( $inv > 0 ) {
+                    $split[ $inv ] = true;
+                }
+            }
+        }
         $out = [];
         foreach ( $lines as $line ) {
             if ( ! is_array( $line ) ) {
@@ -204,8 +232,12 @@ class FisHotel_Ship_Day_Paperwork {
                 continue; // one fish of a split invoice: the paper invoice lists it
             }
             $pid = 0;
-            if ( self::is_invoice_name( $line['name'] ?? '' ) || self::is_invoice_name( $line['product_name'] ?? '' ) ) {
+            if ( self::is_invoice_name( $line['name'] ?? '' ) || self::is_invoice_name( $line['product_name'] ?? '' ) || self::is_invoice_category( $line['categories'] ?? [] ) ) {
                 $pid = (int) ( $line['product_id'] ?? 0 );
+            }
+            $vid = (int) ( $line['variation_id'] ?? 0 );
+            if ( ( $pid > 0 && isset( $split[ $pid ] ) ) || ( $vid > 0 && isset( $split[ $vid ] ) ) ) {
+                continue; // this invoice's fish are split on this order: the paper invoice lists them
             }
             if ( $pid > 0 && ! in_array( $pid, $out, true ) ) {
                 $out[] = $pid;
@@ -403,6 +435,8 @@ class FisHotel_Ship_Day_Paperwork {
                 'name'         => method_exists( $item, 'get_name' ) ? (string) $item->get_name() : '',
                 'product_name' => is_object( $product ) && method_exists( $product, 'get_name' ) ? (string) $product->get_name() : '',
                 'product_id'   => method_exists( $item, 'get_product_id' ) ? (int) $item->get_product_id() : 0,
+                'variation_id' => method_exists( $item, 'get_variation_id' ) ? (int) $item->get_variation_id() : 0,
+                'categories'   => FisHotel_Ship_Day::product_category_slugs( $product ),
                 'qty'          => $qty,
                 'meta'         => $meta,
             ];
