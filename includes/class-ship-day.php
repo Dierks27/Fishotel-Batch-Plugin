@@ -98,7 +98,7 @@ class FisHotel_Ship_Day {
     const NONCE_ACTION = 'fishotel_ship_day';
 
     /** The legend's words for the tank beside a fish (10.40.2). */
-    const TANK_LEGEND = 'Tank: the tank the fish is reserved in (FisHotel Tools, Clean Room) · Tank not known: no tank is on record for that fish — find it by name, then log it on the Clean Room board';
+    const TANK_LEGEND = 'Tank: the tank the fish is reserved in (FisHotel Tools, Clean Room) · Tank not known: no tank is on record for that fish — find it by name, then open the Clean Room, To do tab, Pull today, and under "It is in a tank already" pick the tank it is in';
     const LIMIT        = 200;
     const LOOKAHEAD    = 21;
 
@@ -1281,50 +1281,106 @@ class FisHotel_Ship_Day {
     }
 
     /**
-     * The words beside one fish (pure): [ {text, known} ] — "Tank 121" when one
-     * tank holds them all, else "Tank 121 (2)", "Tank 204 (1)"; "Building 1,
-     * Tank 121" when the shop has more than one building; "Tank not known" for
-     * the fish no tank is known for ("Tank not known (1)" beside known ones).
-     * Only as many fish as still ship are placed (a refund leaves fewer). []
-     * when the Misc plugin did not answer for the line.
+     * The words beside one fish (pure): [ {text, known, lead, what} ] — "Tank
+     * 121" when one tank holds them all, else "Tank 121 (2)", "Tank 204 (1)";
+     * "Building 1, Tank 121" when the shop has more than one building (lead
+     * "Building 1,", what "Tank 121": a printed line may break between the
+     * two, never inside either); "Tank not known" for the fish no tank is
+     * known for ("Tank not known (1)" beside known ones). [] when the Misc
+     * plugin did not answer for the line.
+     *
+     * Only as many fish as still ship are placed (a refund leaves fewer), taken
+     * from the top of the line's reservation in the order it was made ('held')
+     * — the same fish the Clean Room's Pull today list names — and printed
+     * building by building, tank by tank (the order of 'tanks'). An answer with
+     * no 'held' (FisHotel Tools 0.46.28.1 before its review fix) is taken tank
+     * by tank.
      *
      * @param mixed $line      fishotel_cleanroom_line_tanks()['lines'][ item id ] (null = no answer).
      * @param int   $qty       Fish of the line still to ship.
      * @param int   $buildings How many buildings the shop has.
-     * @return array<int,array{text:string,known:bool}>
+     * @return array<int,array{text:string,known:bool,lead:string,what:string}>
      */
     public static function tank_parts( $line, $qty, $buildings ) {
         if ( ! is_array( $line ) ) {
             return [];
         }
-        $qty   = max( 0, (int) $qty );
-        $left  = $qty;
-        $found = [];
+        $left  = max( 0, (int) $qty );
+        $tanks = [];
         foreach ( isset( $line['tanks'] ) && is_array( $line['tanks'] ) ? $line['tanks'] : [] as $tank ) {
+            if ( is_array( $tank ) && (int) ( $tank['tank'] ?? 0 ) > 0 && (int) ( $tank['qty'] ?? 0 ) > 0 ) {
+                $tanks[] = $tank;
+            }
+        }
+        $key = function ( $tank ) {
+            return (int) ( $tank['building_id'] ?? 0 ) . ':' . (int) $tank['tank'];
+        };
+        $place = [];
+        foreach ( $tanks as $i => $tank ) {
+            if ( ! isset( $place[ $key( $tank ) ] ) ) {
+                $place[ $key( $tank ) ] = $i;
+            }
+        }
+        $held    = isset( $line['held'] ) && is_array( $line['held'] );
+        $found   = [];
+        $unknown = 0;
+        foreach ( $held ? $line['held'] : $tanks as $tank ) {
             if ( $left <= 0 ) {
                 break;
             }
-            if ( ! is_array( $tank ) || (int) ( $tank['tank'] ?? 0 ) <= 0 || (int) ( $tank['qty'] ?? 0 ) <= 0 ) {
+            if ( ! is_array( $tank ) || (int) ( $tank['qty'] ?? 0 ) <= 0 ) {
                 continue;
             }
-            $n       = min( $left, (int) $tank['qty'] );
-            $left   -= $n;
-            $label   = 'Tank ' . (int) $tank['tank'];
-            $where   = isset( $tank['building'] ) && is_scalar( $tank['building'] ) ? trim( (string) $tank['building'] ) : '';
-            if ( (int) $buildings > 1 && '' !== $where ) {
-                $label = $where . ', ' . $label;
+            $n     = min( $left, (int) $tank['qty'] );
+            $left -= $n;
+            if ( (int) ( $tank['tank'] ?? 0 ) <= 0 ) {
+                $unknown += $n; // its group is gone: Pull today lists these fish under "Tank not known" too
+                continue;
             }
-            $found[] = [ $label, $n ];
+            $k = $key( $tank );
+            if ( ! isset( $found[ $k ] ) ) {
+                $found[ $k ] = [ 'tank' => $tank, 'n' => 0, 'at' => $place[ $k ] ?? 1000 + count( $found ) ];
+            }
+            $found[ $k ]['n'] += $n;
         }
+        $unknown += $left;
+        uasort(
+            $found,
+            function ( $a, $b ) {
+                return $a['at'] <=> $b['at'];
+            }
+        );
         $out  = [];
-        $only = 1 === count( $found ) && $left <= 0;
+        $only = 1 === count( $found ) && $unknown <= 0;
         foreach ( $found as $one ) {
-            $out[] = [ 'text' => $only ? $one[0] : $one[0] . ' (' . $one[1] . ')', 'known' => true ];
+            $what  = 'Tank ' . (int) $one['tank']['tank'] . ( $only ? '' : ' (' . $one['n'] . ')' );
+            $where = isset( $one['tank']['building'] ) && is_scalar( $one['tank']['building'] ) ? trim( (string) $one['tank']['building'] ) : '';
+            $lead  = (int) $buildings > 1 && '' !== $where ? $where . ',' : '';
+            $out[] = [ 'text' => '' !== $lead ? $lead . ' ' . $what : $what, 'known' => true, 'lead' => $lead, 'what' => $what ];
         }
-        if ( $left > 0 || ! $found ) {
-            $out[] = [ 'text' => $found ? 'Tank not known (' . $left . ')' : 'Tank not known', 'known' => false ];
+        if ( $unknown > 0 || ! $found ) {
+            $what  = $found ? 'Tank not known (' . $unknown . ')' : 'Tank not known';
+            $out[] = [ 'text' => $what, 'known' => false, 'lead' => '', 'what' => $what ];
         }
         return $out;
+    }
+
+    /**
+     * One part's pieces for the page: the dot before a second tank is held to
+     * it, and each piece is kept on one line (.fh-sd-tank > span).
+     *
+     * @param array $part  tank_parts() entry.
+     * @param bool  $later Not the first part of the row.
+     * @return string[] Plain-text pieces.
+     */
+    private static function tank_pieces( $part, $later ) {
+        $lead   = isset( $part['lead'] ) ? (string) $part['lead'] : '';
+        $what   = isset( $part['what'] ) ? (string) $part['what'] : (string) ( $part['text'] ?? '' );
+        $pieces = '' !== $lead ? [ $lead, $what ] : [ $what ];
+        if ( $later ) {
+            $pieces[0] = '· ' . $pieces[0];
+        }
+        return $pieces;
     }
 
     /**
@@ -1808,10 +1864,14 @@ class FisHotel_Ship_Day {
                 if ( ! empty( $row['tank'] ) && is_array( $row['tank'] ) ) {
                     $tanks = true;
                     $spans = [];
-                    foreach ( $row['tank'] as $part ) {
-                        $spans[] = '<span class="fh-sd-tank' . ( empty( $part['known'] ) ? ' fh-sd-tank--unknown' : '' ) . '">' . esc_html( $part['text'] ) . '</span>';
+                    foreach ( array_values( $row['tank'] ) as $i => $part ) {
+                        $inner = [];
+                        foreach ( self::tank_pieces( $part, $i > 0 ) as $piece ) {
+                            $inner[] = '<span>' . str_replace( '·', '&middot;', esc_html( $piece ) ) . '</span>';
+                        }
+                        $spans[] = '<span class="fh-sd-tank' . ( empty( $part['known'] ) ? ' fh-sd-tank--unknown' : '' ) . '">' . implode( ' ', $inner ) . '</span>';
                     }
-                    $name .= ' ' . implode( ' &middot; ', $spans );
+                    $name .= ' ' . implode( ' ', $spans );
                 }
                 if ( '' !== $row['sub'] ) {
                     $name .= '<br><span class="fh-sd-sublabel">from ' . esc_html( $row['sub'] ) . '</span>';
@@ -1914,10 +1974,10 @@ class FisHotel_Ship_Day {
                 if ( ! empty( $row['tank'] ) && is_array( $row['tank'] ) ) {
                     $tanks = true;
                     foreach ( array_values( $row['tank'] ) as $i => $part ) {
-                        if ( $i > 0 ) {
-                            $fish[] = [ 't' => '·', 's' => 'tag' ];
+                        foreach ( self::tank_pieces( $part, $i > 0 ) as $piece ) {
+                            // k: kept whole by paperwork.js — "Tank" never apart from its number.
+                            $fish[] = [ 't' => $piece, 's' => empty( $part['known'] ) ? 'tag' : 'tagb', 'k' => 1 ];
                         }
-                        $fish[] = [ 't' => (string) $part['text'], 's' => empty( $part['known'] ) ? 'tag' : 'tagb' ];
                     }
                 }
                 if ( '' !== $row['sub'] ) {

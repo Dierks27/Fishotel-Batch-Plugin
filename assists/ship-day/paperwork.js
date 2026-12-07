@@ -202,7 +202,9 @@
             }
             var st = kit.styles[run.s] || kit.styles.n;
             var text = kit.safe(run.t);
-            var words = st.boxed ? [text] : text.split(' ');
+            // A boxed tag, or a run kept whole (k: the tank beside a fish), is one word: it moves to the
+            // next line as a piece, and is cut only when it is wider than the whole cell.
+            var words = (st.boxed || run.k) ? [text] : text.split(' ');
             var space = st.font.widthOfTextAtSize(' ', st.size);
             words.forEach(function (word) {
                 if (word === '') {
@@ -992,6 +994,8 @@
         makeFiles: makeFiles,
         isPdf: isPdf,
         wrapText: wrapText,
+        layoutRuns: layoutRuns,
+        makeKit: makeKit,
         repeatIndices: repeatIndices,
         bindPage: bindPage,
         bindPickups: bindPickups

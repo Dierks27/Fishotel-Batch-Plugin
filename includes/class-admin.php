@@ -5703,7 +5703,8 @@ trait FisHotel_Admin {
         .fh-sd-flag { color:#a40000; }
         .fh-sd-bag { display:inline-block; margin-left:4px; padding:0 5px; border:1px solid #777; border-radius:3px; font-size:11px; font-weight:700; color:#000; white-space:nowrap; }
         .fh-sd-boxname { font-size:11px; font-weight:700; }
-        .fh-sd-tank { margin-left:4px; font-size:11px; font-weight:700; color:#000; white-space:nowrap; }
+        .fh-sd-tank { margin-left:4px; font-size:11px; font-weight:700; color:#000; }
+        .fh-sd-tank > span { white-space:nowrap; } /* a line breaks only between "Building 1," and "Tank 121", or between two tanks — never inside one, never before its dot */
         .fh-sd-tank--unknown { font-weight:400; color:#555; }
         .fh-sd-foot { margin:10px 0 4px; font-size:12px; }
         .fh-sd-legend { margin:0; font-size:10px; color:#444; }

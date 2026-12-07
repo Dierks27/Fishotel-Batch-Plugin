@@ -267,6 +267,24 @@ async function main() {
     check('isPdf(): a PDF header, also after a little junk; not HTML', paper.isPdf(new Uint8Array(Buffer.from('%PDF-1.7'))) && paper.isPdf(new Uint8Array(Buffer.from('\n\n%PDF-1.4'))) && !paper.isPdf(new Uint8Array(Buffer.from('<html>'))));
     check('repeatIndices()', JSON.stringify(paper.repeatIndices([0, 1], 3)) === JSON.stringify([0, 1, 0, 1, 0, 1]));
 
+    section('a run kept whole (k): the tank beside a fish never splits from its number');
+    check('layoutRuns() and makeKit() are there', typeof paper.layoutRuns === 'function' && typeof paper.makeKit === 'function');
+    if (typeof paper.layoutRuns === 'function' && typeof paper.makeKit === 'function') {
+        var kit = await paper.makeKit(L, await L.PDFDocument.create());
+        var narrow = kit.styles.tagb.font.widthOfTextAtSize('Building 300, Tank', 8.25) + 2;
+        var texts = function (lines) {
+            return lines.map(function (l) { return l.toks.map(function (t) { return t.text; }).join('|'); });
+        };
+        var kept = texts(paper.layoutRuns(kit, [{ t: 'Building 300,', s: 'tagb', k: 1 }, { t: 'Tank 311', s: 'tagb', k: 1 }], narrow));
+        check('"Building 300," then "Tank 311" on the next line, each whole', JSON.stringify(kept) === JSON.stringify(['Building 300,', 'Tank 311']), JSON.stringify(kept));
+        var dot = texts(paper.layoutRuns(kit, [{ t: 'Tank 121 (2)', s: 'tagb', k: 1 }, { t: '· Tank 204 (1)', s: 'tagb', k: 1 }], kit.styles.tagb.font.widthOfTextAtSize('Tank 121 (2) ·', 8.25) + 2));
+        check('the dot goes down with the tank it belongs to', JSON.stringify(dot) === JSON.stringify(['Tank 121 (2)', '· Tank 204 (1)']), JSON.stringify(dot));
+        var loose = texts(paper.layoutRuns(kit, [{ t: 'Building 300, Tank 311', s: 'tagb' }], narrow));
+        check('a run not kept whole still wraps word by word (every other cell as before)', JSON.stringify(loose) === JSON.stringify(['Building|300,|Tank', '311']), JSON.stringify(loose));
+        var wide = texts(paper.layoutRuns(kit, [{ t: 'Tank not known (1)', s: 'tag', k: 1 }], kit.styles.tag.font.widthOfTextAtSize('Tank not', 8.25)));
+        check('a kept run wider than the whole cell still wraps rather than run off the page', wide.length > 1, JSON.stringify(wide));
+    }
+
     if (process.argv[2]) {
         // Write sample files for a look (node tests/ship-day-paperwork-js-test.js <dir>).
         var fs = require('fs');
