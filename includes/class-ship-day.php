@@ -1110,28 +1110,32 @@ class FisHotel_Ship_Day {
     }
 
     /**
-     * The orders whose own paperwork (the invoice) goes in one box: the order
-     * itself, or — for a fulfillment wrapper — its LIVE source orders, never the
-     * wrapper (its line items are copies) and never a cancelled / refunded /
-     * failed / trashed source. state: 'ok', 'no_live_source' (every listed
-     * source loads but is dead: nothing ships) or 'sources_missing' (no listed
-     * source loads; the pick list then falls back to the wrapper's copies).
+     * The orders that go in one box: the order itself, or — for a fulfillment
+     * wrapper — its LIVE source orders (never a cancelled / refunded / failed /
+     * trashed source), plus 'wrapper': the fulfillment order itself (null for
+     * an order in no box). The pick rows and product sheets read the live
+     * orders (the wrapper's lines are copies); the paperwork prints the
+     * wrapper's ONE invoice when it can be trusted (10.42,
+     * FisHotel_Ship_Day_Paperwork::box_invoice_problem()). state: 'ok',
+     * 'no_live_source' (every listed source loads but is dead: nothing ships)
+     * or 'sources_missing' (no listed source loads; the pick list then falls
+     * back to the wrapper's copies).
      *
-     * @return array{orders:object[],state:string}
+     * @return array{orders:object[],state:string,wrapper:object|null}
      */
     public static function box_orders( $order ) {
         if ( ! is_object( $order ) || ! method_exists( $order, 'get_meta' ) ) {
             return [ 'orders' => [], 'state' => 'sources_missing' ];
         }
         if ( ! self::is_fulfillment( $order ) ) {
-            return [ 'orders' => [ $order ], 'state' => 'ok' ];
+            return [ 'orders' => [ $order ], 'state' => 'ok', 'wrapper' => null ];
         }
         $resolved = 0;
         $live     = self::live_sources( $order, $resolved );
         if ( $live ) {
-            return [ 'orders' => array_values( $live ), 'state' => 'ok' ];
+            return [ 'orders' => array_values( $live ), 'state' => 'ok', 'wrapper' => $order ];
         }
-        return [ 'orders' => [], 'state' => 0 === $resolved ? 'sources_missing' : 'no_live_source' ];
+        return [ 'orders' => [], 'state' => 0 === $resolved ? 'sources_missing' : 'no_live_source', 'wrapper' => $order ];
     }
 
     /** Shipping address parts, billing when there is no shipping address. */
@@ -1187,6 +1191,115 @@ class FisHotel_Ship_Day {
             }
         }
         return $slugs;
+    }
+
+    /**
+     * Whether a line is drop-shipped by EverythingAquatic — the pick list's
+     * "(EA SHIPS)" rule: a dry-goods line (class from row_kind_for_item())
+     * with a product the theme's fishotel_is_ea_fulfilled_product() names.
+     * Listed, never boxed. False without the theme's function.
+     *
+     * @param object      $item    A WC_Order_Item_Product.
+     * @param object|null $product Its product (null when gone).
+     * @param string      $class   CLASS_* of the line.
+     */
+    public static function is_ea_line( $item, $product, $class ) {
+        if ( self::CLASS_DRY !== $class || ! is_object( $product ) || ! function_exists( 'fishotel_is_ea_fulfilled_product' ) ) {
+            return false;
+        }
+        $pid = method_exists( $item, 'get_product_id' ) ? (int) $item->get_product_id() : 0;
+        $vid = method_exists( $item, 'get_variation_id' ) ? (int) $item->get_variation_id() : 0;
+        return $pid > 0 && (bool) fishotel_is_ea_fulfilled_product( $pid, $vid );
+    }
+
+    /**
+     * Whether a product is a gift card: the gift-card plugin marks its
+     * products with the meta _gift_card = 'yes' — the same mark the theme
+     * reads (single-product.php, card-price.php). A variation's parent counts.
+     * A gift card is never packed in a box (10.42).
+     */
+    public static function is_gift_card_product( $product ) {
+        if ( ! is_object( $product ) || ! method_exists( $product, 'get_meta' ) ) {
+            return false;
+        }
+        if ( 'yes' === (string) $product->get_meta( '_gift_card' ) ) {
+            return true;
+        }
+        if ( method_exists( $product, 'get_parent_id' ) && (int) $product->get_parent_id() > 0 && function_exists( 'wc_get_product' ) ) {
+            $parent = wc_get_product( (int) $product->get_parent_id() );
+            return is_object( $parent ) && method_exists( $parent, 'get_meta' ) && 'yes' === (string) $parent->get_meta( '_gift_card' );
+        }
+        return false;
+    }
+
+    /**
+     * What is left of one order's lines for the box (10.42, the paperwork's
+     * "nothing to pack" test). Each still-to-ship line_item is counted once,
+     * read exactly as rows_for_order() reads it — shipped, never-ships ('na')
+     * and fully refunded lines and invoice credits count nowhere; an
+     * "Invoice" line whose fish are itemised on the order is counted by its
+     * fish lines only — and then sorted: 'gift_card' (is_gift_card_product()),
+     * 'ea' (is_ea_line(), "(EA SHIPS)" on the pick list) or 'pack' (a fish,
+     * an invoice's fish or a dry good: something that goes in the box).
+     * Reads only. The pick list itself is unchanged: a gift card is still
+     * listed there as a dry-goods line.
+     *
+     * @return array{pack:int,gift_card:int,ea:int}
+     */
+    public static function pack_counts( $order ) {
+        $out = [ 'pack' => 0, 'gift_card' => 0, 'ea' => 0 ];
+        if ( ! is_object( $order ) || ! method_exists( $order, 'get_items' ) ) {
+            return $out;
+        }
+        $items    = (array) $order->get_items( 'line_item' );
+        $itemised = [];
+        foreach ( $items as $item ) {
+            if ( is_object( $item ) && method_exists( $item, 'get_meta' ) && self::is_truthy_meta( $item->get_meta( self::META_INV_FISH ) ) ) {
+                $pid = (int) self::scalar_meta( $item->get_meta( self::META_INV_PRODUCT_ID ) );
+                if ( $pid > 0 ) {
+                    $itemised[ $pid ] = true;
+                }
+            }
+        }
+        foreach ( $items as $item_id => $item ) {
+            if ( ! is_object( $item ) || ! method_exists( $item, 'get_quantity' ) ) {
+                continue;
+            }
+            $meta   = self::item_meta( $item );
+            $status = self::scalar_meta( $meta[ self::META_LINE_STATUS ] );
+            if ( 'shipped' === $status || 'na' === $status ) {
+                continue;
+            }
+            $qty = (int) $item->get_quantity();
+            if ( method_exists( $order, 'get_qty_refunded_for_item' ) ) {
+                $qty -= abs( (int) $order->get_qty_refunded_for_item( method_exists( $item, 'get_id' ) ? (int) $item->get_id() : (int) $item_id ) );
+            }
+            if ( $qty <= 0 ) {
+                continue;
+            }
+            $name    = method_exists( $item, 'get_name' ) ? trim( (string) $item->get_name() ) : '';
+            $product = method_exists( $item, 'get_product' ) ? $item->get_product() : null;
+            $product = is_object( $product ) ? $product : null;
+            $class   = self::row_kind_for_item( $meta, self::product_category_slugs( $product ), $name, null !== $product )['class'];
+            if ( self::CLASS_CREDIT === $class ) {
+                continue;
+            }
+            if ( self::CLASS_INVOICE === $class && $itemised ) {
+                $pid = method_exists( $item, 'get_product_id' ) ? (int) $item->get_product_id() : 0;
+                $vid = method_exists( $item, 'get_variation_id' ) ? (int) $item->get_variation_id() : 0;
+                if ( ( $pid > 0 && isset( $itemised[ $pid ] ) ) || ( $vid > 0 && isset( $itemised[ $vid ] ) ) ) {
+                    continue; // its fish are counted as their own lines
+                }
+            }
+            if ( self::is_gift_card_product( $product ) ) {
+                $out['gift_card']++;
+            } elseif ( self::is_ea_line( $item, $product, $class ) ) {
+                $out['ea']++;
+            } else {
+                $out['pack']++;
+            }
+        }
+        return $out;
     }
 
     /** Description HTML of a product (the parent's when a variation has none). */
@@ -1577,12 +1690,7 @@ class FisHotel_Ship_Day {
 
             // Lines drop-shipped by EverythingAquatic (theme medication store) are
             // listed so the order reads whole, but Jeff never boxes them.
-            $is_ea = false;
-            if ( self::CLASS_DRY === $class && null !== $product && function_exists( 'fishotel_is_ea_fulfilled_product' ) ) {
-                $pid = method_exists( $item, 'get_product_id' ) ? (int) $item->get_product_id() : 0;
-                $vid = method_exists( $item, 'get_variation_id' ) ? (int) $item->get_variation_id() : 0;
-                $is_ea = $pid > 0 && (bool) fishotel_is_ea_fulfilled_product( $pid, $vid );
-            }
+            $is_ea = self::is_ea_line( $item, $product, $class );
 
             if ( self::CLASS_INVOICE === $class ) {
                 if ( $itemised ) {

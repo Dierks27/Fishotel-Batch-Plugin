@@ -7,10 +7,19 @@
  * box order, the button makes two PDF files the owner prints with one Print
  * each:
  *
- *   BROTHER_shipday_<ship Y-m-d>.pdf   for every box: the invoice of each live
- *       order in it (made by the "PDF Invoices & Packing Slips for WooCommerce"
- *       plugin by WP Overnight), then one acclimation sheet; at the end the
- *       pick list and the weather overview.
+ *   BROTHER_shipday_<ship Y-m-d>.pdf   for every box: its invoice (made by the
+ *       "PDF Invoices & Packing Slips for WooCommerce" plugin by WP Overnight),
+ *       then one acclimation sheet; at the end the pick list and the weather
+ *       overview. Which invoice (10.42, box_invoice_orders()): a combined box
+ *       with two or more orders to pack prints ONE, the combined
+ *       (fulfillment) order's, unless box_invoice_problem() says it cannot be
+ *       trusted or the plugin gives none — then each order's own, with a
+ *       warning; a box with one order left and an order in no box print that
+ *       order's own; an order with nothing to pack (only gift cards / lines
+ *       the supplier ships) prints none. The links carry ?fishotel_box_copy=1:
+ *       on that request only, packing_copy_items() leaves gift cards and
+ *       supplier-shipped lines off the printed invoice and packing_copy_note()
+ *       names them under the totals (which are not changed).
  *   RX106HD_shipday_<ship Y-m-d>.pdf   for every box: the shipping-labels PDF
  *       label_copies times (default 4), then a product sheet for each
  *       invoice in the box that is still kept as one line ("Invoice" in
@@ -60,7 +69,9 @@
  * links are as before, and a browser without that API only shows one quiet
  * line.
  *
- * Nothing here writes an order, a note or order meta, and nothing is e-mailed.
+ * Nothing here writes an order, a note or order meta, and nothing is e-mailed
+ * (the invoice plugin numbers the combined order's invoice the first time it
+ * is made, as it does for any order).
  * The only write is this page's own option (the two Media Library PDFs and
  * the label count).
  *
@@ -92,6 +103,8 @@ class FisHotel_Ship_Day_Paperwork {
 
     /** The invoice plugin's document type. */
     const INVOICE_DOC = 'invoice';
+    /** The mark on the paperwork's invoice links: this PDF is the packing copy (10.42). */
+    const COPY_VAR = 'fishotel_box_copy';
 
     const PDF_MIME       = 'application/pdf';
     const PDF_LIST_LIMIT = 100;
@@ -331,7 +344,7 @@ class FisHotel_Ship_Day_Paperwork {
             return $label . ': every source order is cancelled, refunded or failed — nothing ships, so no paperwork for this box.';
         }
         if ( 'sources_missing' === $state ) {
-            return $label . ': its source orders could not be loaded, so it has no invoice (the combined box\'s own copy is never printed). Acclimation sheet and labels are included.';
+            return $label . ': the orders in this box could not be loaded, so its combined invoice cannot be checked — no invoice for this box. Acclimation sheet and labels are included.';
         }
         return '';
     }
@@ -409,6 +422,316 @@ class FisHotel_Ship_Day_Paperwork {
             return '';
         }
         return html_entity_decode( $url, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+    }
+
+    /**
+     * Which orders' invoices go in the Brother file for one box (10.42), each
+     * once, in box order. Warnings are added to $warnings.
+     *
+     *   - An order with nothing to pack (only gift cards and/or lines the
+     *     supplier ships: FisHotel_Ship_Day::pack_counts()) gets no invoice
+     *     and one line "No invoice: nothing to pack in #N".
+     *   - A combined box with TWO OR MORE orders left to pack: ONE invoice,
+     *     the combined (fulfillment) order's — it lists every line of every
+     *     order in the box — unless box_invoice_problem() finds a reason not
+     *     to trust it, or the invoice plugin gives no invoice for it; then
+     *     each order's own invoice, with one warning saying why.
+     *   - A combined box with one order left to pack, an order in no box: that
+     *     order's own invoice, as before.
+     *
+     * @param array  $in_box   FisHotel_Ship_Day::box_orders() output.
+     * @param string $label    The box's label on the pick list.
+     * @param array  $warnings Warnings so far (added to).
+     * @return object[]
+     */
+    public static function box_invoice_orders( array $in_box, $label, array &$warnings ) {
+        $live    = array_values( (array) ( $in_box['orders'] ?? [] ) );
+        $wrapper = $in_box['wrapper'] ?? null;
+        $pack    = [];
+        $none    = [];
+        foreach ( $live as $o ) {
+            if ( FisHotel_Ship_Day::pack_counts( $o )['pack'] > 0 ) {
+                $pack[] = $o;
+            } else {
+                $none[] = $o;
+            }
+        }
+        $why = ' — only gift cards or items the supplier ships.';
+        if ( ! $pack ) {
+            if ( $live ) {
+                $warnings[] = 'No invoice: nothing to pack in ' . $label . $why;
+            }
+            return [];
+        }
+        foreach ( $none as $o ) {
+            $warnings[] = 'No invoice: nothing to pack in #' . $o->get_order_number() . $why;
+        }
+        if ( ! is_object( $wrapper ) || count( $pack ) < 2 ) {
+            return $pack;
+        }
+        $problem = self::box_invoice_problem( $wrapper, $live );
+        if ( '' === $problem['reason'] && ! self::invoice_allowed( $wrapper ) ) {
+            $problem = [ 'reason' => 'no_link', 'order' => '' ];
+        }
+        if ( '' === $problem['reason'] ) {
+            return [ $wrapper ];
+        }
+        $warnings[] = self::box_invoice_warning( $problem, $label, (string) $wrapper->get_order_number() );
+        return $pack;
+    }
+
+    /**
+     * Whether the combined order's ONE invoice can stand for the box (10.42):
+     * reason '' when it can, else
+     *   'dead'      a listed order is cancelled / refunded / failed / trashed
+     *               (the theme leaves such an order in the box once part of
+     *               it was packed or refunded, with its lines, its customer
+     *               note and its medication line on the combined invoice);
+     *               'order' is its number.
+     *   'lines'     the combined order's lines are not exactly the live
+     *               orders' lines: every copied line must name its order
+     *               (_fishotel_source_order) and line (_fishotel_source_line_item_id)
+     *               with the same quantity, and every line of every live
+     *               order must be there (a line added or changed after the
+     *               order joined the box is not on the copy).
+     *   'customers' the live orders belong to different customers (billing
+     *               e-mail or customer account differ): the combined
+     *               invoice shows the first order's name and address only.
+     *   'addresses' the live orders go to different addresses.
+     * Reads only.
+     *
+     * @param object   $wrapper The fulfillment order.
+     * @param object[] $live    Its live orders (box_orders()).
+     * @return array{reason:string,order:string}
+     */
+    public static function box_invoice_problem( $wrapper, array $live ) {
+        $ok = [ 'reason' => '', 'order' => '' ];
+        foreach ( FisHotel_Ship_Day::source_ids( $wrapper ) as $sid ) {
+            $o = function_exists( 'wc_get_order' ) ? wc_get_order( $sid ) : null;
+            if ( is_object( $o ) && method_exists( $o, 'has_status' ) && $o->has_status( FisHotel_Ship_Day::DEAD_STATUSES ) ) {
+                return [ 'reason' => 'dead', 'order' => (string) $o->get_order_number() ];
+            }
+        }
+        // Lines: source order id => [ source line id => qty ] on the copy, and on each live order.
+        $copy = [];
+        foreach ( (array) $wrapper->get_items( 'line_item' ) as $item ) {
+            if ( ! is_object( $item ) || ! method_exists( $item, 'get_meta' ) ) {
+                continue;
+            }
+            $sid = (int) FisHotel_Ship_Day::scalar_meta( $item->get_meta( '_fishotel_source_order' ) );
+            $lid = (int) FisHotel_Ship_Day::scalar_meta( $item->get_meta( '_fishotel_source_line_item_id' ) );
+            if ( $sid <= 0 || $lid <= 0 || isset( $copy[ $sid ][ $lid ] ) ) {
+                return [ 'reason' => 'lines', 'order' => '' ];
+            }
+            $copy[ $sid ][ $lid ] = method_exists( $item, 'get_quantity' ) ? (int) $item->get_quantity() : 1;
+        }
+        $own = [];
+        foreach ( $live as $o ) {
+            $sid         = (int) $o->get_id();
+            $own[ $sid ] = [];
+            foreach ( (array) $o->get_items( 'line_item' ) as $item_id => $item ) {
+                if ( ! is_object( $item ) ) {
+                    continue;
+                }
+                $lid                 = method_exists( $item, 'get_id' ) ? (int) $item->get_id() : (int) $item_id;
+                $own[ $sid ][ $lid ] = method_exists( $item, 'get_quantity' ) ? (int) $item->get_quantity() : 1;
+            }
+        }
+        ksort( $copy );
+        ksort( $own );
+        foreach ( $copy as &$lines ) {
+            ksort( $lines );
+        }
+        unset( $lines );
+        foreach ( $own as &$lines ) {
+            ksort( $lines );
+        }
+        unset( $lines );
+        if ( $copy !== $own ) {
+            return [ 'reason' => 'lines', 'order' => '' ];
+        }
+        $emails = [];
+        $people = [];
+        $places = [];
+        foreach ( $live as $o ) {
+            $email = strtolower( trim( (string) ( is_callable( [ $o, 'get_billing_email' ] ) ? $o->get_billing_email() : '' ) ) );
+            if ( '' !== $email ) {
+                $emails[ $email ] = true;
+            }
+            $cid = (int) ( is_callable( [ $o, 'get_customer_id' ] ) ? $o->get_customer_id() : 0 );
+            if ( $cid > 0 ) {
+                $people[ $cid ] = true;
+            }
+            $places[ self::address_key( $o ) ] = true;
+        }
+        if ( count( $emails ) > 1 || count( $people ) > 1 ) {
+            return [ 'reason' => 'customers', 'order' => '' ];
+        }
+        if ( count( $places ) > 1 ) {
+            return [ 'reason' => 'addresses', 'order' => '' ];
+        }
+        return $ok;
+    }
+
+    /** One order's ship-to address as a comparable text (the shipping address, the billing one when it has none). */
+    private static function address_key( $o ) {
+        $use = '' !== trim( (string) $o->get_shipping_postcode() ) || '' !== trim( (string) $o->get_shipping_city() ) || '' !== trim( (string) $o->get_shipping_address_1() );
+        $p   = $use ? 'shipping' : 'billing';
+        $out = [];
+        foreach ( [ 'address_1', 'address_2', 'city', 'state', 'postcode', 'country' ] as $part ) {
+            $out[] = strtolower( (string) preg_replace( '/\s+/u', ' ', trim( (string) $o->{"get_{$p}_{$part}"}() ) ) );
+        }
+        return implode( '|', $out );
+    }
+
+    /** The one warning line for box_invoice_problem() / no invoice from the plugin. */
+    public static function box_invoice_warning( array $problem, $label, $wrapper_number ) {
+        $instead = ', so each order\'s own invoice is printed instead of the combined one.';
+        switch ( $problem['reason'] ?? '' ) {
+            case 'dead':
+                return $label . ': order #' . $problem['order'] . ' is cancelled, refunded or failed but is still listed in this box' . $instead . ' Check the box before packing.';
+            case 'lines':
+                return $label . ': the items on the combined invoice do not match the orders in this box' . $instead;
+            case 'customers':
+                return $label . ': the orders in this box belong to different customers' . $instead;
+            case 'addresses':
+                return $label . ': the orders in this box go to different addresses' . $instead;
+            case 'no_link':
+                return $label . ': the invoice plugin gave no invoice for the combined order #' . $wrapper_number . ', so each order\'s own invoice is printed instead.';
+        }
+        return '';
+    }
+
+    /**
+     * Whether the invoice plugin would make an invoice for this order: it
+     * answers false when its settings refuse one (not enabled, or "disable
+     * for" this order's status, e.g. the combined order's Fulfillment status)
+     * and it gives a link. wcpdf_get_document( ..., false ) never makes or
+     * numbers an invoice — it only reads (init only runs with true).
+     */
+    public static function invoice_allowed( $order ) {
+        if ( ! self::invoice_plugin_active() || ! is_object( $order ) ) {
+            return false;
+        }
+        try {
+            if ( ! is_object( wcpdf_get_document( self::INVOICE_DOC, $order, false ) ) ) {
+                return false;
+            }
+        } catch ( \Throwable $e ) {
+            return false;
+        }
+        return '' !== self::invoice_url( $order );
+    }
+
+    /**
+     * The invoice link of the day's paperwork, marked as the PACKING copy
+     * (?fishotel_box_copy=1): only that request leaves gift cards and lines the
+     * supplier ships off the printed invoice (packing_copy_items()). The link
+     * is otherwise the plugin's own; the invoice the customer gets by e-mail
+     * or opens in My Account never carries the mark.
+     */
+    public static function packing_copy_url( $url ) {
+        $url = (string) $url;
+        return $url . ( false === strpos( $url, '?' ) ? '?' : '&' ) . self::COPY_VAR . '=1';
+    }
+
+    /** Whether this request is the paperwork's packing copy: the mark, and a person who may run the paperwork. */
+    private static function is_packing_copy_request() {
+        return isset( $_GET[ self::COPY_VAR ] ) && '1' === (string) $_GET[ self::COPY_VAR ]
+            && function_exists( 'current_user_can' ) && current_user_can( 'manage_options' );
+    }
+
+    /** What packing_copy_items() left off, per order id, for packing_copy_note(). */
+    private static $left_off = [];
+
+    /**
+     * wpo_wcpdf_order_items_data (the invoice plugin's list of lines, built
+     * fresh for each PDF it makes): on the packing copy only, leave off the
+     * lines that are not in the box — gift cards and lines the supplier ships
+     * (the pick list's "(EA SHIPS)") — and remember them for the line under
+     * the totals. The totals are not touched. Every other request — the
+     * e-mail attachment, My Account, the order screen's own button, a
+     * packing slip — gets the list as it came. Also as it came when the
+     * plugin keeps a stored copy of its PDFs ("archive_pdf"): that stored
+     * copy could be the one e-mailed later.
+     *
+     * @param array  $items         Line data keyed by item id (each with 'item').
+     * @param object $order         The order.
+     * @param string $document_type 'invoice', 'packing-slip', ...
+     * @return array
+     */
+    public static function packing_copy_items( $items, $order, $document_type = '' ) {
+        if ( ! is_array( $items ) || self::INVOICE_DOC !== (string) $document_type || ! is_object( $order ) || ! method_exists( $order, 'get_id' ) || ! self::is_packing_copy_request() ) {
+            return $items;
+        }
+        try {
+            $doc = function_exists( 'wcpdf_get_document' ) ? wcpdf_get_document( self::INVOICE_DOC, $order, false ) : null;
+            if ( ! is_object( $doc ) || ! method_exists( $doc, 'get_settings' ) ) {
+                return $items;
+            }
+            $settings = $doc->get_settings( true );
+            if ( ! is_array( $settings ) || ! empty( $settings['archive_pdf'] ) ) {
+                return $items;
+            }
+        } catch ( \Throwable $e ) {
+            return $items;
+        }
+        $kept = [];
+        $off  = [];
+        foreach ( $items as $key => $data ) {
+            $item    = is_array( $data ) && isset( $data['item'] ) && is_object( $data['item'] ) ? $data['item'] : null;
+            $product = null !== $item && method_exists( $item, 'get_product' ) ? $item->get_product() : null;
+            $product = is_object( $product ) ? $product : null;
+            $why     = '';
+            if ( null !== $item ) {
+                if ( FisHotel_Ship_Day::is_gift_card_product( $product ) ) {
+                    $why = 'gift_card';
+                } else {
+                    $name  = method_exists( $item, 'get_name' ) ? (string) $item->get_name() : '';
+                    $meta  = [];
+                    foreach ( [ FisHotel_Ship_Day::META_INV_CREDIT, FisHotel_Ship_Day::META_INV_FISH, FisHotel_Ship_Day::META_INV_TITLE, FisHotel_Ship_Day::META_INV_PRODUCT_ID, FisHotel_Ship_Day::META_FISH_ID ] as $k ) {
+                        $v          = method_exists( $item, 'get_meta' ) ? $item->get_meta( $k ) : '';
+                        $meta[ $k ] = is_scalar( $v ) ? $v : '';
+                    }
+                    $class = FisHotel_Ship_Day::row_kind_for_item( $meta, FisHotel_Ship_Day::product_category_slugs( $product ), $name, null !== $product )['class'];
+                    if ( FisHotel_Ship_Day::is_ea_line( $item, $product, $class ) ) {
+                        $why = 'ea';
+                    }
+                }
+            }
+            if ( '' === $why ) {
+                $kept[ $key ] = $data;
+                continue;
+            }
+            $off[] = [
+                'name'  => FisHotel_Ship_Day::clean_text( (string) ( $data['name'] ?? '' ) ),
+                'qty'   => FisHotel_Ship_Day::clean_text( (string) ( $data['quantity'] ?? '' ) ),
+                'price' => FisHotel_Ship_Day::clean_text( (string) ( $data['order_price'] ?? '' ) ),
+                'why'   => $why,
+            ];
+        }
+        self::$left_off[ (int) $order->get_id() ] = $off;
+        return $kept;
+    }
+
+    /**
+     * wpo_wcpdf_after_order_details: under the totals of the packing copy,
+     * one plain line naming what packing_copy_items() left off, and that the
+     * totals still include it. Nothing on any other document or request.
+     */
+    public static function packing_copy_note( $document_type, $order ) {
+        if ( self::INVOICE_DOC !== (string) $document_type || ! is_object( $order ) || ! method_exists( $order, 'get_id' ) ) {
+            return;
+        }
+        $off = self::$left_off[ (int) $order->get_id() ] ?? [];
+        if ( ! $off ) {
+            return;
+        }
+        $parts = [];
+        foreach ( $off as $line ) {
+            $parts[] = $line['name'] . ' × ' . $line['qty'] . ( '' !== $line['price'] ? ' (' . $line['price'] . ')' : '' ) . ( 'ea' === $line['why'] ? ' — the supplier ships it' : '' );
+        }
+        echo '<p class="fishotel-packing-copy-note" style="margin-top:4mm;font-size:9pt;">' . esc_html( 'Not in this box, so not listed above: ' . implode( '; ', $parts ) . '. The totals above still include them.' ) . '</p>';
     }
 
     /** One order's line items as the plain arrays invoice_product_ids() reads. */
@@ -546,16 +869,20 @@ class FisHotel_Ship_Day_Paperwork {
             }
             $invoices = [];
             $products = [];
-            foreach ( $in_box['orders'] as $o ) {
-                $number = (string) $o->get_order_number();
-                if ( $wpo ) {
-                    $url = self::invoice_url( $o );
+            if ( $wpo ) {
+                foreach ( self::box_invoice_orders( $in_box, $dest['label'], $warnings ) as $o ) {
+                    $number = (string) $o->get_order_number();
+                    $url    = self::invoice_url( $o );
                     if ( '' === $url ) {
                         $warnings[] = 'Order #' . $number . ': the invoice plugin gave no invoice link — its invoice is not in the file.';
                     } else {
-                        $invoices[] = [ 'order_id' => (int) $o->get_id(), 'number' => $number, 'url' => $url ];
+                        $invoices[] = [ 'order_id' => (int) $o->get_id(), 'number' => $number, 'url' => self::packing_copy_url( $url ) ];
                     }
                 }
+            }
+            // Product sheets: still read from the live orders inside the box (their own lines, with their line status).
+            foreach ( $in_box['orders'] as $o ) {
+                $number = (string) $o->get_order_number();
                 foreach ( self::invoice_product_ids( self::order_lines( $o ) ) as $pid ) {
                     if ( ! array_key_exists( $pid, $sheets ) ) {
                         $sheets[ $pid ] = self::product_sheet( $pid );
@@ -791,6 +1118,7 @@ class FisHotel_Ship_Day_Paperwork {
         $h .= '<input type="number" id="fh-sd-label-copies" name="label_copies" min="1" max="' . (int) self::MAX_COPIES . '" value="' . (int) $settings['label_copies'] . '" style="width:80px;padding:5px 8px;border-radius:4px;border:1px solid #555;background:#2a2a2a;color:#fff;"></p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Upload the PDFs once under <a href="' . esc_url( admin_url( 'media-new.php' ) ) . '" style="color:#2986cc;">Media &rarr; Add New</a>, then choose them here. A file that is not chosen is skipped with a warning.</p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Print Watcher: in Chrome or Edge on the shop PC, <strong>Send to the printers</strong> puts the two files straight into the Print Watcher&rsquo;s folder (Documents &rarr; FisHotel-PrintQueue), and the Print Watcher prints each on its own printer. Choose the folder once; that browser remembers it (&ldquo;change&rdquo; picks another, &ldquo;forget&rdquo; stops using it). The Print Watcher must be running &mdash; the fish icon near the clock. Nothing about it is saved on the website, and the links to open or download each file stay as they are.</p>';
+        $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Invoices (Brother): A combined box gets ONE invoice, the combined order&rsquo;s, which lists every order in the box. A box with only one order left, an order on its own and a local pickup get that order&rsquo;s own invoice. When the combined invoice cannot be trusted (an order in the box was cancelled, the orders are for different customers or addresses, the items do not match, or the invoice plugin gives none), each order&rsquo;s own invoice is printed and a line above says why. An order with nothing to pack (only gift cards or items the supplier ships) gets no invoice. On the printed invoice, gift cards and items the supplier ships are left off, with one line under the totals naming them; the invoice the customer gets by e-mail or opens in My Account is not changed.</p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Invoice product sheets (RX106HD): an invoice that checkout split into one line per fish gets no product sheet, because its paper invoice already lists every fish. An invoice kept as one line still gets its product sheet after the shipping labels.</p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Only Processing and Fulfillment boxes with something to box get paperwork; on-hold boxes, weather HOLD boxes and boxes with nothing left to ship are listed as warnings instead. The pick list and weather overview at the end of the Brother file are drawn from the same rows and words as the printed pick list, so they read the same but the layout is close, not identical.</p>';
         $h .= '<button type="submit" style="background:#1e6fa5;color:#fff;font-weight:700;border:none;border-radius:6px;padding:6px 18px;font-size:13px;cursor:pointer;">Save paperwork settings</button>';

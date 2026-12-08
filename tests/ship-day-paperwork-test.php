@@ -220,6 +220,10 @@ class FH_P_Product {
     public function get_image_id() {
         return 900 + $this->id;
     }
+    public $meta = []; // e.g. '_gift_card' => 'yes' (how the shop's gift cards are marked)
+    public function get_meta( $key ) {
+        return $this->meta[ $key ] ?? '';
+    }
 }
 class FH_P_Item {
     public $id;
@@ -307,7 +311,11 @@ class FH_P_Order {
     public function get_order_key() {
         return 'wc_order_' . $this->id;
     }
+    public $extra = []; // per-order answers (billing e-mail, customer id, street, ...)
     public function __call( $name, $args ) {
+        if ( array_key_exists( $name, $this->extra ) ) {
+            return $this->extra[ $name ];
+        }
         $map = [ 'get_shipping_first_name' => 'Pat', 'get_shipping_last_name' => 'Reefer' . $this->id, 'get_shipping_city' => 'Austin', 'get_shipping_state' => 'TX', 'get_shipping_postcode' => '78701' ];
         return $map[ $name ] ?? '';
     }
@@ -548,15 +556,34 @@ if ( true ) {
             if ( 103 === $order->get_id() && ! empty( $GLOBALS['fh_wpo_no_link_103'] ) ) {
                 return '';
             }
+            if ( ! empty( $GLOBALS['fh_wpo_no_link'][ $order->get_id() ] ) ) {
+                return '';
+            }
             return esc_url( 'https://example.test/wp-admin/admin-ajax.php?action=generate_wpo_wcpdf&document_type=' . $type . '&order_ids=' . $order->get_id() . '&access_key=nonce-generate_wpo_wcpdf' );
         }
     }
     function WPO_WCPDF() {
         return (object) [ 'endpoint' => new FH_WPO_Endpoint() ];
     }
+    /** The invoice plugin's document object, as far as Batch reads it (never init()ed here). */
+    class FH_WPO_Doc {
+        public $settings;
+        public function __construct( $settings ) {
+            $this->settings = $settings;
+        }
+        public function get_settings( $latest = false ) {
+            return $this->settings;
+        }
+    }
     function wcpdf_get_document( $type, $order, $init = false ) {
-        $GLOBALS['fh_wpo_doc_calls']++; // the plan must never make (or number) a document itself
-        return false;
+        if ( $init ) {
+            $GLOBALS['fh_wpo_doc_calls']++; // the plan must never make (or number) a document itself
+        }
+        $GLOBALS['fh_wpo_doc_asked'][] = [ is_object( $order ) ? $order->get_id() : $order, $type, $init ];
+        if ( is_object( $order ) && ! empty( $GLOBALS['fh_wpo_refuse'][ $order->get_id() ] ) ) {
+            return false; // the plugin's settings do not allow this invoice (e.g. "disable for" this status)
+        }
+        return new FH_WPO_Doc( $GLOBALS['fh_wpo_doc_settings'] ?? [ 'enabled' => '1' ] );
     }
 }
 $GLOBALS['fh_options'] = [ 'fishotel_ship_day_paperwork' => [ 'acclimation_id' => 501, 'labels_id' => 502, 'label_copies' => 3 ] ];
@@ -570,11 +597,12 @@ foreach ( $m[1] as $l ) {
 }
 $box_labels = array_map( function ( $b ) { return $b['label']; }, $plan['boxes'] );
 check( 'box order = the pick list\'s order (held, nothing-to-box and dead-source boxes are on the list but get no paperwork)', [ 'Order #101', 'Order #103', 'Order #104 (combined: #201, #203)' ] === $box_labels && array_values( array_diff( $labels_in_pick, [ 'Order #102', 'Order #105', 'Order #107', 'Order #108', 'Order #109' ] ) ) === $box_labels && 8 === count( $labels_in_pick ), json_encode( [ $box_labels, $labels_in_pick ] ) );
-check( 'one invoice per order, the plugin\'s own link with its &#038; decoded back to &', 'https://example.test/wp-admin/admin-ajax.php?action=generate_wpo_wcpdf&document_type=invoice&order_ids=101&access_key=nonce-generate_wpo_wcpdf' === $plan['boxes'][0]['invoices'][0]['url'] && 1 === count( $plan['boxes'][1]['invoices'] ) );
+check( 'one invoice per order, the plugin\'s own link with its &#038; decoded back to &, marked as the packing copy (10.42)', 'https://example.test/wp-admin/admin-ajax.php?action=generate_wpo_wcpdf&document_type=invoice&order_ids=101&access_key=nonce-generate_wpo_wcpdf&fishotel_box_copy=1' === $plan['boxes'][0]['invoices'][0]['url'] && 1 === count( $plan['boxes'][1]['invoices'] ), $plan['boxes'][0]['invoices'][0]['url'] ?? '' );
 check( 'an on-hold order: no invoice (it would be numbered for good), no labels, no sheet — a plain warning', 1 === count( preg_grep( '/^Order #102: held \(on hold\) — no paperwork for this box\.$/', $plan['warnings'] ) ), json_encode( $plan['warnings'] ) );
 check( 'a box the weather holds: no paperwork, a plain warning', 1 === count( preg_grep( '/^Order #108: held for weather \(HOLD\)/', $plan['warnings'] ) ) );
 check( 'every line already shipped, or only EverythingAquatic lines: no paperwork, a plain warning', 1 === count( preg_grep( '/^Order #107: nothing left to box/', $plan['warnings'] ) ) && 1 === count( preg_grep( '/^Order #109: nothing left to box/', $plan['warnings'] ) ) );
-check( 'combined box: each LIVE source order\'s invoice (201, 203) — never the wrapper 104, never the cancelled 202', [ 201, 203 ] === array_map( function ( $i ) { return $i['order_id']; }, $plan['boxes'][2]['invoices'] ) );
+check( 'a combined box that still lists a cancelled order (#202): each live order\'s own invoice (201, 203), not the combined one (104), never the cancelled one (10.42)', [ 201, 203 ] === array_map( function ( $i ) { return $i['order_id']; }, $plan['boxes'][2]['invoices'] ) );
+check( '... with one plain warning naming the cancelled order and saying why', 1 === count( preg_grep( '/^Order #104 \(combined: #201, #203\): order #202 is cancelled, refunded or failed but is still listed in this box, so each order\'s own invoice is printed instead of the combined one\. Check the box before packing\.$/', $plan['warnings'] ) ), json_encode( $plan['warnings'] ) );
 check( 'the invoice plugin was asked for links only for those orders (never 102, 107, 108, 109)', [ [ 101, 'invoice' ], [ 103, 'invoice' ], [ 201, 'invoice' ], [ 203, 'invoice' ] ] === $GLOBALS['fh_wpo_link_calls'], json_encode( $GLOBALS['fh_wpo_link_calls'] ) );
 check( 'a wrapper whose every source is dead: no paperwork, a plain warning', 1 === count( preg_grep( '/^Order #105: every source order is cancelled, refunded or failed/', $plan['warnings'] ) ), json_encode( $plan['warnings'] ) );
 check( 'the settings files: both found, label count 3', 501 === $plan['acclimation']['id'] && 'https://example.test/wp-content/uploads/file-501.pdf' === $plan['acclimation']['url'] && 502 === $plan['labels']['id'] && 3 === $plan['label_copies'] );
@@ -625,7 +653,8 @@ $GLOBALS['fh_orders'][203]->status = 'processing';
 $GLOBALS['fh_orders'][201]->status = 'processing';
 $GLOBALS['fh_orders'][104]->meta['_fishotel_fulfillment_sources'] = '901,902';
 $plan5 = FisHotel_Ship_Day_Paperwork::plan( '2026-11-20' );
-check( 'sources that cannot be loaded: the box is kept (labels, acclimation) but has no invoice — the wrapper\'s copy is never used', isset( $plan5['boxes'][2] ) && 0 === strpos( $plan5['boxes'][2]['label'], 'Order #104' ) && [] === $plan5['boxes'][2]['invoices'] && 1 === count( preg_grep( '/^Order #104: its source orders could not be loaded/', $plan5['warnings'] ) ) );
+check( 'orders of a box that cannot be loaded: the box is kept (labels, acclimation) but has no invoice — its combined invoice cannot be checked against them (10.42)', isset( $plan5['boxes'][2] ) && 0 === strpos( $plan5['boxes'][2]['label'], 'Order #104' ) && [] === $plan5['boxes'][2]['invoices'] && 1 === count( preg_grep( '/^Order #104: the orders in this box could not be loaded, so its combined invoice cannot be checked — no invoice for this box\. Acclimation sheet and labels are included\.$/', $plan5['warnings'] ) ), json_encode( $plan5['warnings'] ) );
+check( '... and the combined order\'s invoice link is never asked for', ! in_array( [ 104, 'invoice' ], $GLOBALS['fh_wpo_link_calls'], true ) );
 $GLOBALS['fh_orders'][104]->meta['_fishotel_fulfillment_sources'] = '201,202,203';
 $plan6 = FisHotel_Ship_Day_Paperwork::plan( '2026-11-21' );
 check( 'a day with no orders: no boxes, no pages', is_array( $plan6 ) && [] === $plan6['boxes'] && null === $plan6['pages'] );
@@ -664,6 +693,234 @@ check( 'a fully refunded invoice line: no sheet', [] === $bw['Order #113']['shee
 check( 'the file\'s sheets: only the kept-whole invoice 82', [ '82' ] === array_map( 'strval', array_keys( (array) $planw['sheets'] ) ), json_encode( array_keys( (array) $planw['sheets'] ) ) );
 check( 'labels and acclimation sheets for every box stay (settings files found, 2 labels per box)', 501 === $planw['acclimation']['id'] && 502 === $planw['labels']['id'] && 2 === $planw['label_copies'] && 3 === count( $planw['boxes'] ) );
 check( 'still nothing made, numbered or written', 0 === $GLOBALS['fh_wpo_doc_calls'] && 0 === $GLOBALS['fh_writes'] );
+$GLOBALS['fh_orders']   = $saved_orders;
+$GLOBALS['fh_products'] = $saved_products;
+
+
+/* ── One invoice per combined box (10.42) ─────────────────────────── */
+
+section( 'one invoice per combined box: the combined order\'s, when it can be trusted (Thursday, December 17)' );
+$saved_orders   = $GLOBALS['fh_orders'];
+$saved_products = $GLOBALS['fh_products'];
+$card    = new FH_P_Product( 15, 'Gift Card' );
+$card->meta = [ '_gift_card' => 'yes' ]; // how the shop's gift-card plugin marks its products (the theme reads the same meta)
+$tang    = new FH_P_Product( 10, 'Yellow Tang' ); // a fish (product 10 is in the fish category here)
+$inv81x  = new FH_P_Product( 81, 'Kim Invoice', '<ul><li>Yellow Tang x1</li></ul>' );
+$inv82x  = new FH_P_Product( 82, 'Pat Invoice (12/7/26)', '<ul><li>Flame Angel x1</li></ul>' );
+$GLOBALS['fh_products'] = [ 10 => $tang, 12 => $prazi, 13 => $eafood, 15 => $card, 81 => $inv81x, 82 => $inv82x ];
+$thu = [ '_fishotel_shipping_date' => '2026-12-17' ];
+/** A source order of combined box $box. */
+function fh_src( $id, $box, array $items, $status = 'processing' ) {
+    return new FH_P_Order( $id, $status, [ '_fishotel_fulfilled_by_order' => (string) $box ], $items );
+}
+/** The combined order the theme makes: a copy of every line of every listed order (copy_line_items()), each marked with where it came from. */
+function fh_box( $id, array $source_ids, array $day, array $skip_lines = [] ) {
+    $copies = [];
+    $n      = 1;
+    foreach ( $source_ids as $sid ) {
+        foreach ( $GLOBALS['fh_orders'][ $sid ]->items as $iid => $item ) {
+            if ( in_array( $sid . ':' . $iid, $skip_lines, true ) ) {
+                continue;
+            }
+            $meta = [];
+            foreach ( $item->meta as $k => $v ) {
+                if ( 0 !== strpos( $k, '_' ) || in_array( $k, [ '_fh_invoice_fish', '_fh_invoice_product_id', '_fh_invoice_title', '_fh_invoice_lines' ], true ) ) {
+                    $meta[ $k ] = $v; // the theme keeps visible meta and the invoice keys, never _fishotel_line_status
+                }
+            }
+            $meta['_fishotel_source_order']        = (string) $sid;
+            $meta['_fishotel_source_line_item_id'] = (string) $iid;
+            $copies[ 900 + $n ] = new FH_P_Item( 900 + $n, $item->name, $item->qty, $item->product, $meta );
+            $n++;
+        }
+    }
+    return new FH_P_Order( $id, 'fulfillment', $day + [ '_fishotel_is_fulfillment' => '1', '_fishotel_fulfillment_sources' => implode( ',', $source_ids ) ], $copies );
+}
+$fish  = function ( $iid, $name = 'Yellow Tang', $qty = 1, $meta = [] ) use ( $tang ) { return new FH_P_Item( $iid, $name, $qty, $tang, $meta ); };
+$split = function ( $iid, $name ) { return new FH_P_Item( $iid, $name, 1, null, [ '_fh_invoice_fish' => '1', '_fh_invoice_product_id' => '81', '_fh_invoice_title' => 'Kim Invoice' ] ); };
+$dry   = new FH_P_Item( 2, 'PraziPro', 1, $prazi );
+$gift  = function ( $iid ) use ( $card ) { return new FH_P_Item( $iid, 'Gift Card', 1, $card ); };
+$ea    = function ( $iid ) use ( $eafood ) { return new FH_P_Item( $iid, 'Coral food (EverythingAquatic)', 1, $eafood ); };
+$GLOBALS['fh_orders'] = [
+    // A box of 2: a paid invoice split into fish lines (+ its kept-whole twin on the other order) and a fish with dry goods.
+    301 => fh_src( 301, 300, [ 1 => $split( 1, 'Yellow Tang' ), 2 => $split( 2, 'Firefish' ) ] ),
+    302 => fh_src( 302, 300, [ 1 => $fish( 1 ), 2 => $dry, 3 => new FH_P_Item( 3, 'Pat Invoice (12/7/26)', 1, $inv82x, $kept_meta ) ] ),
+    // A box of 3: one fish, one with dry goods and a gift card, one fish.
+    311 => fh_src( 311, 310, [ 1 => $fish( 1 ) ] ),
+    312 => fh_src( 312, 310, [ 1 => $fish( 1, 'Flame Angel' ), 2 => $dry, 3 => $gift( 3 ) ] ),
+    313 => fh_src( 313, 310, [ 1 => $fish( 1, 'Firefish', 2 ) ] ),
+    // A box with one order left in it (the other was cancelled and taken out by the theme).
+    321 => fh_src( 321, 320, [ 1 => $fish( 1 ) ] ),
+    // An order in no box.
+    330 => new FH_P_Order( 330, 'processing', $thu, [ 1 => $fish( 1 ) ] ),
+    // A box of two customers (combined by hand).
+    341 => fh_src( 341, 340, [ 1 => $fish( 1 ) ] ),
+    342 => fh_src( 342, 340, [ 1 => $fish( 1 ) ] ),
+    // A box going to two addresses.
+    346 => fh_src( 346, 345, [ 1 => $fish( 1 ) ] ),
+    347 => fh_src( 347, 345, [ 1 => $fish( 1 ) ] ),
+    // A box that still lists a cancelled order (part of it was already packed, so the theme left it in).
+    351 => fh_src( 351, 350, [ 1 => $fish( 1 ) ] ),
+    352 => fh_src( 352, 350, [ 1 => $fish( 1, 'Flame Angel' ) ], 'cancelled' ),
+    353 => fh_src( 353, 350, [ 1 => $fish( 1, 'Firefish' ) ] ),
+    // A box of only gift cards.
+    361 => fh_src( 361, 360, [ 1 => $gift( 1 ) ] ),
+    362 => fh_src( 362, 360, [ 1 => $gift( 1 ) ] ),
+    // A box with one supplier-shipped line among fish.
+    371 => fh_src( 371, 370, [ 1 => $fish( 1 ), 2 => $ea( 2 ) ] ),
+    372 => fh_src( 372, 370, [ 1 => $fish( 1, 'Firefish' ) ] ),
+    // The invoice plugin gives no link for the combined order.
+    381 => fh_src( 381, 380, [ 1 => $fish( 1 ) ] ),
+    382 => fh_src( 382, 380, [ 1 => $fish( 1 ) ] ),
+    // The invoice plugin's settings do not allow an invoice for the combined order.
+    386 => fh_src( 386, 385, [ 1 => $fish( 1 ) ] ),
+    387 => fh_src( 387, 385, [ 1 => $fish( 1 ) ] ),
+    // A line added to an order after it joined the box: the combined invoice does not match.
+    391 => fh_src( 391, 390, [ 1 => $fish( 1 ) ] ),
+    392 => fh_src( 392, 390, [ 1 => $fish( 1 ), 2 => $fish( 2, 'Firefish' ) ] ),
+    // An order of only a gift card, on its own.
+    395 => new FH_P_Order( 395, 'processing', $thu, [ 1 => $gift( 1 ) ] ),
+    // A box of two where one order holds only a gift card: the other order's own invoice.
+    401 => fh_src( 401, 400, [ 1 => $fish( 1 ) ] ),
+    402 => fh_src( 402, 400, [ 1 => $gift( 1 ) ] ),
+    // A box of two where one order holds only a supplier-shipped line.
+    411 => fh_src( 411, 410, [ 1 => $fish( 1 ) ] ),
+    412 => fh_src( 412, 410, [ 1 => $ea( 1 ) ] ),
+    // A box of three where one order is only a gift card: still two orders to pack, so the combined invoice.
+    421 => fh_src( 421, 420, [ 1 => $fish( 1 ) ] ),
+    422 => fh_src( 422, 420, [ 1 => $fish( 1, 'Firefish' ) ] ),
+    423 => fh_src( 423, 420, [ 1 => $gift( 1 ) ] ),
+];
+$GLOBALS['fh_orders'][341]->extra = [ 'get_billing_email' => 'first.buyer@example.test', 'get_customer_id' => 41 ];
+$GLOBALS['fh_orders'][342]->extra = [ 'get_billing_email' => 'second.buyer@example.test', 'get_customer_id' => 42 ];
+$GLOBALS['fh_orders'][346]->extra = [ 'get_shipping_address_1' => '1 Sample Street' ];
+$GLOBALS['fh_orders'][347]->extra = [ 'get_shipping_address_1' => '99 Invented Road' ];
+foreach ( [ 301, 302, 311, 312, 313, 321 ] as $sid ) {
+    $GLOBALS['fh_orders'][ $sid ]->extra = [ 'get_billing_email' => 'SAME.Buyer@example.test ', 'get_customer_id' => 7, 'get_shipping_address_1' => '5 Example Lane' ];
+}
+$GLOBALS['fh_orders'][300] = fh_box( 300, [ 301, 302 ], $thu );
+$GLOBALS['fh_orders'][310] = fh_box( 310, [ 311, 312, 313 ], $thu );
+$GLOBALS['fh_orders'][320] = fh_box( 320, [ 321 ], $thu );
+$GLOBALS['fh_orders'][340] = fh_box( 340, [ 341, 342 ], $thu );
+$GLOBALS['fh_orders'][345] = fh_box( 345, [ 346, 347 ], $thu );
+$GLOBALS['fh_orders'][350] = fh_box( 350, [ 351, 352, 353 ], $thu );
+$GLOBALS['fh_orders'][360] = fh_box( 360, [ 361, 362 ], $thu );
+$GLOBALS['fh_orders'][370] = fh_box( 370, [ 371, 372 ], $thu );
+$GLOBALS['fh_orders'][380] = fh_box( 380, [ 381, 382 ], $thu );
+$GLOBALS['fh_orders'][385] = fh_box( 385, [ 386, 387 ], $thu );
+$GLOBALS['fh_orders'][390] = fh_box( 390, [ 391, 392 ], $thu, [ '392:2' ] );
+$GLOBALS['fh_orders'][400] = fh_box( 400, [ 401, 402 ], $thu );
+$GLOBALS['fh_orders'][410] = fh_box( 410, [ 411, 412 ], $thu );
+$GLOBALS['fh_orders'][420] = fh_box( 420, [ 421, 422, 423 ], $thu );
+$GLOBALS['fh_wpo_no_link'] = [ 380 => true ];
+$GLOBALS['fh_wpo_refuse']  = [ 385 => true ];
+$GLOBALS['fh_wpo_doc_asked'] = [];
+$GLOBALS['fh_wpo_link_calls'] = [];
+$GLOBALS['fh_options'] = [ 'fishotel_ship_day_paperwork' => [ 'acclimation_id' => 501, 'labels_id' => 502, 'label_copies' => 2 ] ];
+$GLOBALS['fh_writes']  = 0;
+$GLOBALS['fh_wpo_doc_calls'] = 0;
+$planb = FisHotel_Ship_Day_Paperwork::plan( '2026-12-17' );
+$bb    = [];
+foreach ( $planb['boxes'] as $b ) {
+    $bb[ (int) substr( strtok( $b['label'], ' ' ) === 'Order' ? strtok( ' ' ) : '', 1 ) ] = $b;
+}
+$inv_ids = function ( $id ) use ( $bb ) { return isset( $bb[ $id ] ) ? array_map( function ( $i ) { return $i['order_id']; }, $bb[ $id ]['invoices'] ) : 'no box'; };
+$warn    = function ( $re ) use ( $planb ) { return count( preg_grep( $re, $planb['warnings'] ) ); };
+$wjson   = json_encode( $planb['warnings'] );
+$bb_ids = array_keys( $bb );
+sort( $bb_ids );
+check( 'every box of the day is on the plan', [ 300, 310, 320, 330, 340, 345, 350, 360, 370, 380, 385, 390, 395, 400, 410, 420 ] === $bb_ids, json_encode( array_keys( $bb ) ) );
+check( 'a box of 2: ONE invoice, the combined order\'s (#300)', [ 300 ] === $inv_ids( 300 ), json_encode( $inv_ids( 300 ) ) );
+check( '... its number and link are the combined order\'s, marked as the packing copy', '300' === $bb[300]['invoices'][0]['number'] && false !== strpos( $bb[300]['invoices'][0]['url'], 'order_ids=300&' ) && '&fishotel_box_copy=1' === substr( $bb[300]['invoices'][0]['url'], -20 ) );
+check( '... and no warning about it', 0 === $warn( '/^Order #300 /' ), $wjson );
+check( 'a box of 2 keeps its product sheets from the orders inside (the split invoice 81 none, the kept-whole 82 one)', [ 82 ] === $bb[300]['sheets'], json_encode( $bb[300]['sheets'] ) );
+check( 'a box of 3 (one order with dry goods and a gift card): ONE invoice, the combined order\'s (#310)', [ 310 ] === $inv_ids( 310 ) && 0 === $warn( '/^Order #310 /' ), json_encode( $inv_ids( 310 ) ) . $wjson );
+check( 'a box with only one order left: that order\'s own invoice (#321), not the combined one', [ 321 ] === $inv_ids( 320 ) && 0 === $warn( '/^Order #320 /' ), json_encode( $inv_ids( 320 ) ) );
+check( 'an order in no box: its own invoice, as before', [ 330 ] === $inv_ids( 330 ) );
+check( 'two customers in one box: each order\'s own invoice (341, 342)', [ 341, 342 ] === $inv_ids( 340 ), json_encode( $inv_ids( 340 ) ) );
+check( '... and one plain warning saying why', 1 === $warn( '/^Order #340 \(combined: #341, #342\): the orders in this box belong to different customers, so each order\'s own invoice is printed instead of the combined one\.$/' ), $wjson );
+check( 'two addresses in one box: each order\'s own invoice (346, 347) and one plain warning', [ 346, 347 ] === $inv_ids( 345 ) && 1 === $warn( '/^Order #345 \(combined: #346, #347\): the orders in this box go to different addresses, so each order\'s own invoice is printed instead of the combined one\.$/' ), $wjson );
+check( 'a cancelled order still in the box: the live orders\' own invoices (351, 353), never the cancelled one', [ 351, 353 ] === $inv_ids( 350 ), json_encode( $inv_ids( 350 ) ) );
+check( '... and one plain warning naming the cancelled order', 1 === $warn( '/^Order #350 \(combined: #351, #353\): order #352 is cancelled, refunded or failed but is still listed in this box/' ), $wjson );
+check( 'a box of only gift cards: NO invoice', [] === $inv_ids( 360 ), json_encode( $inv_ids( 360 ) ) );
+check( '... and the panel says so', 1 === $warn( '/^No invoice: nothing to pack in Order #360 \(combined: #361, #362\) — only gift cards or items the supplier ships\.$/' ), $wjson );
+check( 'a box with one supplier-shipped line among fish: ONE invoice, the combined order\'s (#370)', [ 370 ] === $inv_ids( 370 ) && 0 === $warn( '/#370/' ), $wjson );
+check( 'no link from the invoice plugin for the combined order: each order\'s own invoice (381, 382)', [ 381, 382 ] === $inv_ids( 380 ), json_encode( $inv_ids( 380 ) ) );
+check( '... and one plain warning saying why', 1 === $warn( '/^Order #380 \(combined: #381, #382\): the invoice plugin gave no invoice for the combined order #380, so each order\'s own invoice is printed instead\.$/' ), $wjson );
+check( 'the invoice plugin\'s settings refuse an invoice for the combined order: each order\'s own invoice and the same warning', [ 386, 387 ] === $inv_ids( 385 ) && 1 === $warn( '/^Order #385 \(combined: #386, #387\): the invoice plugin gave no invoice for the combined order #385/' ), $wjson );
+check( 'the combined invoice does not match the orders (a line added later): each order\'s own invoice and one plain warning', [ 391, 392 ] === $inv_ids( 390 ) && 1 === $warn( '/^Order #390 \(combined: #391, #392\): the items on the combined invoice do not match the orders in this box, so each order\'s own invoice is printed instead of the combined one\.$/' ), $wjson );
+check( 'an order of only a gift card: NO invoice, and the panel says so', [] === $inv_ids( 395 ) && 1 === $warn( '/^No invoice: nothing to pack in Order #395 — only gift cards or items the supplier ships\.$/' ), $wjson );
+check( 'a box of two where one order is only a gift card: the other order\'s own invoice (#401), and a line for #402', [ 401 ] === $inv_ids( 400 ) && 1 === $warn( '/^No invoice: nothing to pack in #402 — only gift cards or items the supplier ships\.$/' ), json_encode( $inv_ids( 400 ) ) . $wjson );
+check( 'a box of two where one order is only a supplier-shipped line: the other order\'s own invoice (#411), and a line for #412', [ 411 ] === $inv_ids( 410 ) && 1 === $warn( '/^No invoice: nothing to pack in #412 — only gift cards or items the supplier ships\.$/' ), json_encode( $inv_ids( 410 ) ) . $wjson );
+check( 'a box of three where one order is only a gift card: still two orders to pack, so the combined invoice (#420)', [ 420 ] === $inv_ids( 420 ), json_encode( $inv_ids( 420 ) ) );
+check( 'acclimation sheets and labels: every box keeps them (the gift-card box too — only the invoice list changed)', 16 === count( $planb['boxes'] ) && 501 === $planb['acclimation']['id'] && 502 === $planb['labels']['id'] && 2 === $planb['label_copies'] );
+check( 'the plan still never makes or numbers a document (asked only whether one is allowed), and writes nothing', 0 === $GLOBALS['fh_wpo_doc_calls'] && 0 === $GLOBALS['fh_writes'] && [] === array_filter( $GLOBALS['fh_wpo_doc_asked'], function ( $a ) { return true === $a[2]; } ) );
+check( 'the invoice plugin is never asked about an order that gets no invoice (gift-card-only #361, #362, #395, #402)', [] === array_filter( $GLOBALS['fh_wpo_link_calls'], function ( $c ) { return in_array( $c[0], [ 361, 362, 360, 395, 402, 412 ], true ); } ), json_encode( $GLOBALS['fh_wpo_link_calls'] ) );
+check( 'the plan JSON-encodes', false !== json_encode( $planb ) );
+$pickb = FisHotel_Ship_Day::render( '2026-12-17', false )['html'];
+check( 'the pick list is untouched: the gift card is still listed as a line of #312, the supplier-shipped line still says (EA SHIPS)', false !== strpos( $pickb, 'Gift Card' ) && false !== strpos( $pickb, '(EA SHIPS)' ) );
+unset( $GLOBALS['fh_wpo_no_link'], $GLOBALS['fh_wpo_refuse'] );
+
+section( 'what has something to pack: the same lines the pick list boxes, minus gift cards' );
+$pc = function ( $o ) { return FisHotel_Ship_Day::pack_counts( $o ); };
+check( 'a fish order: 1 to pack', [ 'pack' => 1, 'gift_card' => 0, 'ea' => 0 ] === $pc( $GLOBALS['fh_orders'][330] ), json_encode( $pc( $GLOBALS['fh_orders'][330] ) ) );
+check( 'a gift card: nothing to pack', [ 'pack' => 0, 'gift_card' => 1, 'ea' => 0 ] === $pc( $GLOBALS['fh_orders'][395] ) );
+check( 'a supplier-shipped line: nothing to pack (the pick list marks it EA SHIPS)', [ 'pack' => 0, 'gift_card' => 0, 'ea' => 1 ] === $pc( $GLOBALS['fh_orders'][412] ) );
+check( 'fish, dry goods and a gift card: 2 to pack', [ 'pack' => 2, 'gift_card' => 1, 'ea' => 0 ] === $pc( $GLOBALS['fh_orders'][312] ) );
+check( 'a split invoice: each fish line to pack; the kept-whole invoice line to pack', 2 === $pc( $GLOBALS['fh_orders'][301] )['pack'] && 3 === $pc( $GLOBALS['fh_orders'][302] )['pack'] );
+check( 'shipped, never-ships and fully refunded lines: nothing to pack (as on the pick list)', 0 === $pc( new FH_P_Order( 1, 'processing', [], [ 1 => $fish( 1, 'A', 1, [ '_fishotel_line_status' => 'shipped' ] ), 2 => $fish( 2, 'B', 1, [ '_fishotel_line_status' => 'na' ] ) ] ) )['pack'] );
+$refunded_card = new FH_P_Order( 2, 'processing', [], [ 1 => $gift( 1 ), 2 => $fish( 2 ) ] );
+$refunded_card->refunds = [ 2 => 1 ];
+check( 'a fully refunded fish next to a gift card: nothing to pack', [ 'pack' => 0, 'gift_card' => 1, 'ea' => 0 ] === $pc( $refunded_card ) );
+check( 'a gift card is read from the product\'s _gift_card = yes, the mark the theme reads; any other product is not one', FisHotel_Ship_Day::is_gift_card_product( $card ) && ! FisHotel_Ship_Day::is_gift_card_product( $tang ) && ! FisHotel_Ship_Day::is_gift_card_product( null ) );
+$same_as_pick = true;
+foreach ( $saved_orders as $o ) { // the older days' orders hold no gift card: "something to pack" must agree with the pick list's rows
+    $rows = FisHotel_Ship_Day::rows_for_order( $o );
+    $has  = false;
+    foreach ( $rows as $r ) {
+        $has = $has || ( in_array( $r['kind'], [ 'fish', 'dry' ], true ) && $r['qty'] > 0 );
+    }
+    $same_as_pick = $same_as_pick && ( $has === ( $pc( $o )['pack'] > 0 ) );
+}
+check( 'without gift cards, "something to pack" is exactly "the pick list boxes a fish or dry-goods row"', $same_as_pick );
+
+section( 'the printed copy leaves gift cards and supplier-shipped lines off — that copy only' );
+$copy_items = function ( FH_P_Order $o ) {
+    $out = [];
+    foreach ( $o->items as $iid => $item ) {
+        $out[ $iid ] = [ 'item_id' => $iid, 'name' => $item->name, 'quantity' => $item->qty, 'order_price' => '<span class="amount">$' . number_format( 10 * ( $iid % 100 ), 2 ) . '</span>', 'item' => $item, 'product' => $item->product ];
+    }
+    return $out;
+};
+$box310 = $GLOBALS['fh_orders'][310];
+$all    = $copy_items( $box310 );
+$C      = 'FisHotel_Ship_Day_Paperwork';
+$_GET   = [];
+check( 'no packing-copy mark on the request (an e-mail, My Account, the order screen\'s own button): every line stays', $all === $C::packing_copy_items( $all, $box310, 'invoice' ) );
+$_GET = [ 'action' => 'generate_wpo_wcpdf', $C::COPY_VAR => '1' ];
+$left = $C::packing_copy_items( $all, $box310, 'invoice' );
+check( 'the packing copy of box #310: the gift card line is left off, every other line kept in order', [ 901, 902, 903, 905 ] === array_keys( $left ) && 'Gift Card' === $all[904]['name'], json_encode( array_keys( $left ) ) );
+$note = fh_capture( function () use ( $C, $box310 ) { $C::packing_copy_note( 'invoice', $box310 ); } );
+check( '... and under the totals one plain line says what was left off and that the totals include it', false !== strpos( $note, 'Not in this box, so not listed above: Gift Card × 1 ($40.00).' ) && false !== strpos( $note, 'The totals above still include them.' ), $note );
+$box370 = $GLOBALS['fh_orders'][370];
+$left   = $C::packing_copy_items( $copy_items( $box370 ), $box370, 'invoice' );
+$note   = fh_capture( function () use ( $C, $box370 ) { $C::packing_copy_note( 'invoice', $box370 ); } );
+check( 'box #370: the supplier-shipped line is left off, the fish stay', [ 901, 903 ] === array_keys( $left ) && false !== strpos( $note, 'Coral food (EverythingAquatic) × 1 ($20.00) — the supplier ships it' ), json_encode( array_keys( $left ) ) . $note );
+$o330 = $GLOBALS['fh_orders'][330];
+check( 'nothing to leave off: every line kept and no line printed', $copy_items( $o330 ) === $C::packing_copy_items( $copy_items( $o330 ), $o330, 'invoice' ) && '' === fh_capture( function () use ( $C, $o330 ) { $C::packing_copy_note( 'invoice', $o330 ); } ) );
+check( 'the packing slip document is never changed', $all === $C::packing_copy_items( $all, $box310, 'packing-slip' ) );
+$GLOBALS['fh_can'] = false;
+check( 'someone who cannot run the paperwork (a customer adding the mark by hand): every line stays', $all === $C::packing_copy_items( $all, $box310, 'invoice' ) );
+$GLOBALS['fh_can'] = true;
+$GLOBALS['fh_wpo_doc_settings'] = [ 'enabled' => '1', 'archive_pdf' => '1' ];
+check( 'the invoice plugin keeps a stored copy of each PDF ("archive"): every line stays (the stored copy could be the one e-mailed later)', $all === $C::packing_copy_items( $all, $box310, 'invoice' ) );
+unset( $GLOBALS['fh_wpo_doc_settings'] );
+$_GET = [ $C::COPY_VAR => '0' ];
+check( 'any other value of the mark: every line stays', $all === $C::packing_copy_items( $all, $box310, 'invoice' ) );
+$_GET = [];
+check( 'not an array (another filter broke it): handed back as it came', 'x' === $C::packing_copy_items( 'x', $box310, 'invoice' ) );
+check( 'the plugin hooks the invoice plugin\'s item list and the line under the totals', false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/fishotel-batch-manager.php' ), "add_filter( 'wpo_wcpdf_order_items_data', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_items' ], 20, 3 );" ) && false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/fishotel-batch-manager.php' ), "add_action( 'wpo_wcpdf_after_order_details', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_note' ], 10, 2 );" ) );
+check( 'the paperwork settings explain the invoices in plain words', false !== strpos( FisHotel_Ship_Day_Paperwork::panel_html( FisHotel_Ship_Day_Paperwork::normalize_settings( [] ), [] ), 'A combined box gets ONE invoice' ) );
 $GLOBALS['fh_orders']   = $saved_orders;
 $GLOBALS['fh_products'] = $saved_products;
 

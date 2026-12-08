@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.41 - Pick list in tank order, the same as Pull today: one block per tank, then Tank not known, then dry goods. Ready for the One FisHotel menu (Holidays and Blocked Dates link ids; Arcade for admins only). Plain words: the draft's Pass button, the Last Call Rounds help
- * Version:           10.41
+ * Description:       v10.42 - Print the day's paperwork: one invoice per combined box (the combined order's); each order's own when it cannot be trusted, with a line saying why. No invoice for an order with nothing to pack; gift cards and items the supplier ships left off the printed copy
+ * Version:           10.42
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
  */
@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'FISHOTEL_VERSION', '10.41' );
+define( 'FISHOTEL_VERSION', '10.42' );
 define( 'FISHOTEL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FISHOTEL_PLUGIN_FILE', __FILE__ );
 
@@ -339,6 +339,11 @@ class FisHotel_Batch_Manager {
         add_action( 'wp_ajax_fishotel_ship_day_paperwork',     [$this, 'ajax_ship_day_paperwork'] ); // the day's paperwork: the plan (10.35)
         add_action( 'wp_ajax_fishotel_pickup_paperwork',       [$this, 'ajax_pickup_paperwork'] );      // local pickups' invoices: the plan (10.39)
         add_action( 'wp_ajax_fishotel_pickup_paperwork_done',  [$this, 'ajax_pickup_paperwork_done'] ); // ... the "printed" tick (10.39)
+        // The day's paperwork prints the invoice's PACKING copy (10.42): only a request carrying
+        // ?fishotel_box_copy=1 from someone who may run the paperwork leaves gift cards and
+        // supplier-shipped lines off; e-mails and My Account are never touched.
+        add_filter( 'wpo_wcpdf_order_items_data', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_items' ], 20, 3 );
+        add_action( 'wpo_wcpdf_after_order_details', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_note' ], 10, 2 );
 
         add_action( 'woocommerce_after_checkout_form', [$this, 'add_return_to_fish_button'] );
         add_action( 'woocommerce_thankyou', [$this, 'add_return_to_fish_button'] );

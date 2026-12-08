@@ -542,7 +542,7 @@ check( 'once the list is built, rows read by other screens carry no tank', [] ==
 
 section( 'The plugin says so on the Plugins screen and in its README' );
 $main = (string) file_get_contents( dirname( __DIR__ ) . '/fishotel-batch-manager.php' );
-check( 'the Description (still v10.41) mentions the pick list in tank order', 1 === preg_match( '/^\s*\*\s*Description:\s*v10\.41 .*pick list in tank order/mi', $main ), '' );
+check( 'the 10.41 change stays described in the plugin README (the Description on the Plugins screen now names the newest version\'s change, 10.42)', false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/CLAUDE.md' ), '10.41: the **pick list in tank order**' ) && 1 === preg_match( '/^\s*\*\s*Description:\s*v10\.42 /mi', $main ) );
 check( 'the README lists this test', false !== strpos( (string) file_get_contents( __DIR__ . '/README.md' ), '`ship-day-pick-by-tank-test.php`' ) );
 check( 'the plugin README (CLAUDE.md) says it under Ship Day', false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/CLAUDE.md' ), 'pick list in tank order' ) );
 
