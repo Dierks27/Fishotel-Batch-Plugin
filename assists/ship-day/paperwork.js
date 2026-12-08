@@ -565,6 +565,23 @@
                     warnings.push('Order #' + inv.number + ': its invoice could not be fetched or read — not in the file.');
                 }
             }
+            // 10.42.1: orders whose own invoice is only MADE (the box's combined
+            // invoice is printed instead, or nothing of theirs is packed): the
+            // invoice plugin makes it on this request, so the customer keeps the
+            // Invoice button in My Account. Never added to the file.
+            var mk = box.make || [];
+            for (var mi = 0; mi < mk.length; mi++) {
+                progress('Making the own invoice of order #' + mk[mi].number + ' (not printed)...');
+                var made = null;
+                try {
+                    made = await io.fetchBytes(mk[mi].url);
+                } catch (e) {
+                    made = null;
+                }
+                if (!made || !isPdf(made)) {
+                    warnings.push('Order #' + mk[mi].number + ': its own invoice (for the customer\u2019s account) could not be made — open the order and use the invoice button once.');
+                }
+            }
             for (var a = 0; a < accPer; a++) {
                 brother.addPage(accPages[bi * accPer + a]);
             }

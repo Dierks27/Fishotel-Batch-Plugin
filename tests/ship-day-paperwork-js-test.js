@@ -217,6 +217,18 @@ async function main() {
     check('an error page instead of a PDF: a warning quoting it', out.warnings.some(function (w) { return /^Order #101: the invoice plugin did not return a PDF \("You do not have sufficient permissions/.test(w); }), JSON.stringify(out.warnings));
     check('a request that fails: a warning', out.warnings.some(function (w) { return /^Order #102: its invoice could not be fetched or read/.test(w); }));
 
+    section('a box\'s own invoices that are only MADE (the combined invoice prints instead): fetched, never put in the file');
+    var pm = basePlan();
+    pm.boxes[2].invoices = [{ order_id: 104, number: '104', url: 'inv/201' }];
+    pm.boxes[2].make = [{ order_id: 201, number: '201', url: 'inv/203' }, { order_id: 203, number: '203', url: 'inv/gone' }];
+    fetched.length = 0;
+    out = await paper.makeFiles(pm, io, L);
+    b = await L.PDFDocument.load(out.brother);
+    check('the Brother file holds the printed invoices only', JSON.stringify(b.getPages().map(nameOf).slice(0, 7)) === JSON.stringify(['inv101', 'acc', 'inv102', 'inv102', 'acc', 'inv201', 'acc']), JSON.stringify(b.getPages().map(nameOf)));
+    check('each made-only invoice is fetched once, after the box\'s printed one', JSON.stringify(fetched.filter(function (u) { return u.indexOf('inv/') === 0; })) === JSON.stringify(['inv/101', 'inv/102', 'inv/201', 'inv/203', 'inv/gone']), JSON.stringify(fetched));
+    check('only printed invoices count as included', JSON.stringify(out.included) === JSON.stringify([101, 102, 104]), JSON.stringify(out.included));
+    check('one that cannot be made: a plain warning, the files still made', out.warnings.some(function (w) { return w === 'Order #203: its own invoice (for the customer’s account) could not be made — open the order and use the invoice button once.'; }) && out.brother !== null, JSON.stringify(out.warnings));
+
     section('missing settings files and the invoice plugin absent');
     var p3 = basePlan();
     p3.acclimation = null;

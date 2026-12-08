@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.42 - Print the day's paperwork: one invoice per combined box (the combined order's); each order's own when it cannot be trusted, with a line saying why. No invoice for an order with nothing to pack; gift cards and items the supplier ships left off the printed copy
- * Version:           10.42
+ * Description:       v10.42.1 - Day's paperwork: the printed combined invoice shows what was paid for the box's orders and their own numbers; each order's own invoice is still made for My Account and Today; a stale name or address on the combined order prints each order's own
+ * Version:           10.42.1
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
  */
@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'FISHOTEL_VERSION', '10.42' );
+define( 'FISHOTEL_VERSION', '10.42.1' );
 define( 'FISHOTEL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FISHOTEL_PLUGIN_FILE', __FILE__ );
 
@@ -344,6 +344,8 @@ class FisHotel_Batch_Manager {
         // supplier-shipped lines off; e-mails and My Account are never touched.
         add_filter( 'wpo_wcpdf_order_items_data', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_items' ], 20, 3 );
         add_action( 'wpo_wcpdf_after_order_details', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_note' ], 10, 2 );
+        // 10.42.1: the packing copy of a combined order's invoice shows what was paid for the orders in the box.
+        add_filter( 'wpo_wcpdf_raw_order_totals', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_totals' ], 20, 2 );
 
         add_action( 'woocommerce_after_checkout_form', [$this, 'add_return_to_fish_button'] );
         add_action( 'woocommerce_thankyou', [$this, 'add_return_to_fish_button'] );

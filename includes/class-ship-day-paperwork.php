@@ -19,7 +19,13 @@
  *       the supplier ships) prints none. The links carry ?fishotel_box_copy=1:
  *       on that request only, packing_copy_items() leaves gift cards and
  *       supplier-shipped lines off the printed invoice and packing_copy_note()
- *       names them under the totals (which are not changed).
+ *       names them under the totals. 10.42.1: on the combined order's packing
+ *       copy packing_copy_totals() shows what was paid for the orders in the
+ *       box and the note gives their own numbers; every order whose own
+ *       invoice is not printed (in a box whose combined invoice prints, or
+ *       nothing to pack) is on the box's 'make' list: the browser fetches its
+ *       plain link so the invoice plugin makes it (My Account, Today), and
+ *       never puts it in the file.
  *   RX106HD_shipday_<ship Y-m-d>.pdf   for every box: the shipping-labels PDF
  *       label_copies times (default 4), then a product sheet for each
  *       invoice in the box that is still kept as one line ("Invoice" in
@@ -71,7 +77,10 @@
  *
  * Nothing here writes an order, a note or order meta, and nothing is e-mailed
  * (the invoice plugin numbers the combined order's invoice the first time it
- * is made, as it does for any order).
+ * is made, as it does for any order, and - 10.42.1 - makes the own invoice of
+ * each order on a box's 'make' list when the browser fetches its link: the
+ * same invoice-plugin writes that printing each order's own invoice made
+ * before 10.42).
  * The only write is this page's own option (the two Media Library PDFs and
  * the label count).
  *
@@ -441,12 +450,20 @@ class FisHotel_Ship_Day_Paperwork {
      *   - A combined box with one order left to pack, an order in no box: that
      *     order's own invoice, as before.
      *
+     * $make (10.42.1) gets the orders whose own invoice is MADE but not
+     * printed: every order of a box whose combined invoice prints, and every
+     * order with nothing to pack. So the customer keeps the Invoice button in
+     * My Account (the invoice plugin shows it once the invoice exists) and
+     * FisHotel Tools' Today page counts the order done, as when each order's
+     * own invoice was printed.
+     *
      * @param array  $in_box   FisHotel_Ship_Day::box_orders() output.
      * @param string $label    The box's label on the pick list.
      * @param array  $warnings Warnings so far (added to).
+     * @param array  $make     Orders to make an invoice for without printing it (added to).
      * @return object[]
      */
-    public static function box_invoice_orders( array $in_box, $label, array &$warnings ) {
+    public static function box_invoice_orders( array $in_box, $label, array &$warnings, array &$make = [] ) {
         $live    = array_values( (array) ( $in_box['orders'] ?? [] ) );
         $wrapper = $in_box['wrapper'] ?? null;
         $pack    = [];
@@ -458,14 +475,14 @@ class FisHotel_Ship_Day_Paperwork {
                 $none[] = $o;
             }
         }
-        $why = ' — only gift cards or items the supplier ships.';
-        // FisHotel Tools' Today page counts an invoice as made when the box's
-        // combined order has one, or every order in it has its own: an order
-        // left without one stays "no invoice PDF yet" there, so the line says so.
-        $today = ' The Today page will keep saying "no invoice PDF yet" for it; that is expected.';
+        $why  = ' — only gift cards, items the supplier ships, or items already sent or not going out.';
+        $made = ' Its own invoice is still made, for the customer\'s account.';
         if ( ! $pack ) {
             if ( $live ) {
-                $warnings[] = 'No invoice: nothing to pack in ' . $label . $why . $today;
+                $warnings[] = 'No invoice printed for ' . $label . ': nothing to pack' . $why . $made . ' Its acclimation sheet and labels are in the files too: if no box goes out for it, set them aside.';
+                foreach ( $live as $o ) {
+                    $make[] = $o;
+                }
             }
             return [];
         }
@@ -476,14 +493,24 @@ class FisHotel_Ship_Day_Paperwork {
             if ( '' === $problem['reason'] && ! self::invoice_allowed( $wrapper ) ) {
                 $problem = [ 'reason' => 'no_link', 'order' => '' ];
             }
+            if ( '' === $problem['reason'] && ! empty( self::invoice_settings()['archive_pdf'] ) ) {
+                // A stored copy is never changed by packing_copy_totals(): its total would be the items only.
+                $problem = [ 'reason' => 'stored_copies', 'order' => '' ];
+            }
             if ( '' === $problem['reason'] ) {
                 $result = [ $wrapper ];
+                foreach ( $pack as $o ) {
+                    $make[] = $o;
+                }
             } else {
                 $box_warning = self::box_invoice_warning( $problem, $label, (string) $wrapper->get_order_number() );
             }
         }
         foreach ( $none as $o ) {
-            $warnings[] = 'No invoice: nothing to pack in #' . $o->get_order_number() . $why . ( [ $wrapper ] === $result ? '' : $today );
+            $warnings[] = 'No invoice printed for #' . $o->get_order_number() . ': nothing to pack in it' . $why . $made;
+        }
+        foreach ( $none as $o ) { // after the packed ones, in box order
+            $make[] = $o;
         }
         if ( '' !== $box_warning ) {
             $warnings[] = $box_warning;
@@ -508,7 +535,14 @@ class FisHotel_Ship_Day_Paperwork {
      *   'customers' the live orders belong to different customers (billing
      *               e-mail or customer account differ): the combined
      *               invoice shows the first order's name and address only.
-     *   'addresses' the live orders go to different addresses.
+     *   'addresses' the live orders go to different addresses, or to different
+     *               names at one address.
+     *   'combined_details' (10.42.1) the combined order's OWN billing e-mail,
+     *               billing name or ship-to name and address — what its invoice
+     *               prints — differ from the live orders'. The theme copies them
+     *               from one order when the box is made and never updates them:
+     *               an address changed later, or a first order taken out of the
+     *               box, leaves them wrong.
      * Reads only.
      *
      * @param object   $wrapper The fulfillment order.
@@ -581,15 +615,27 @@ class FisHotel_Ship_Day_Paperwork {
         if ( count( $places ) > 1 ) {
             return [ 'reason' => 'addresses', 'order' => '' ];
         }
+        $first = $live[0] ?? null;
+        if ( is_object( $first ) ) {
+            $w_email = strtolower( trim( (string) ( is_callable( [ $wrapper, 'get_billing_email' ] ) ? $wrapper->get_billing_email() : '' ) ) );
+            if ( ( $emails && ! isset( $emails[ $w_email ] ) ) || self::address_key( $wrapper ) !== self::address_key( $first ) || self::billing_name_key( $wrapper ) !== self::billing_name_key( $first ) ) {
+                return [ 'reason' => 'combined_details', 'order' => '' ];
+            }
+        }
         return $ok;
     }
 
-    /** One order's ship-to address as a comparable text (the shipping address, the billing one when it has none). */
+    /** The billing name, as a comparable text. */
+    private static function billing_name_key( $o ) {
+        return strtolower( trim( (string) $o->get_billing_first_name() ) . '|' . trim( (string) $o->get_billing_last_name() ) );
+    }
+
+    /** One order's ship-to name and address as a comparable text (the shipping address, the billing one when it has none). */
     private static function address_key( $o ) {
         $use = '' !== trim( (string) $o->get_shipping_postcode() ) || '' !== trim( (string) $o->get_shipping_city() ) || '' !== trim( (string) $o->get_shipping_address_1() );
         $p   = $use ? 'shipping' : 'billing';
         $out = [];
-        foreach ( [ 'address_1', 'address_2', 'city', 'state', 'postcode', 'country' ] as $part ) {
+        foreach ( [ 'first_name', 'last_name', 'company', 'address_1', 'address_2', 'city', 'state', 'postcode', 'country' ] as $part ) {
             $out[] = strtolower( (string) preg_replace( '/\s+/u', ' ', trim( (string) $o->{"get_{$p}_{$part}"}() ) ) );
         }
         return implode( '|', $out );
@@ -606,7 +652,11 @@ class FisHotel_Ship_Day_Paperwork {
             case 'customers':
                 return $label . ': the orders in this box belong to different customers' . $instead;
             case 'addresses':
-                return $label . ': the orders in this box go to different addresses' . $instead;
+                return $label . ': the orders in this box go to different names or addresses' . $instead;
+            case 'combined_details':
+                return $label . ': the combined order #' . $wrapper_number . ' shows a different name, e-mail or address than the orders in this box (it was copied when the box was made)' . $instead;
+            case 'stored_copies':
+                return $label . ': the invoice plugin keeps a stored copy of every invoice, so the combined invoice could not show what the customer paid; each order\'s own invoice is printed instead.';
             case 'no_link':
                 return $label . ': the invoice plugin gave no invoice for the combined order #' . $wrapper_number . ', so each order\'s own invoice is printed instead.';
         }
@@ -674,6 +724,8 @@ class FisHotel_Ship_Day_Paperwork {
 
     /** What packing_copy_items() left off, per order id, for packing_copy_note(). */
     private static $left_off = [];
+    /** A combined order's live orders, per combined order id, once its packing copy's lines were read (10.42.1). */
+    private static $box_live = [];
 
     /**
      * wpo_wcpdf_order_items_data (the invoice plugin's list of lines, built
@@ -733,7 +785,75 @@ class FisHotel_Ship_Day_Paperwork {
             ];
         }
         self::$left_off[ (int) $order->get_id() ] = $off;
+        $in_box = FisHotel_Ship_Day::box_orders( $order );
+        if ( is_object( $in_box['wrapper'] ?? null ) && $in_box['orders'] ) {
+            self::$box_live[ (int) $order->get_id() ] = $in_box['orders'];
+        }
         return $kept;
+    }
+
+    /**
+     * wpo_wcpdf_raw_order_totals (10.42.1): on the packing copy of a COMBINED
+     * order's invoice only (its lines were read by packing_copy_items() in
+     * this request), the totals are what was paid for the orders in the box —
+     * each summed over them: subtotal, discount, shipping, fees and credits,
+     * tax, payment method, total, refunds. The combined order's own total is
+     * its items' subtotal only (the theme sets it so), with no shipping,
+     * discount, tax or payment. Every other order, request or document gets
+     * its totals as they came. Keys other than the plugin's own
+     * (fishotel_*) keep the plugin's refund handling off these rows.
+     *
+     * @param array  $totals The invoice plugin's totals rows (label, value).
+     * @param object $order  The order.
+     * @return array
+     */
+    public static function packing_copy_totals( $totals, $order ) {
+        if ( ! is_array( $totals ) || ! is_object( $order ) || ! method_exists( $order, 'get_id' ) || ! self::is_packing_copy_request() || ! empty( self::invoice_settings()['archive_pdf'] ) ) {
+            return $totals;
+        }
+        $live = self::$box_live[ (int) $order->get_id() ] ?? [];
+        if ( ! $live || ! function_exists( 'wc_price' ) ) {
+            return $totals;
+        }
+        $sum = [ 'subtotal' => 0.0, 'discount' => 0.0, 'shipping' => 0.0, 'fees' => 0.0, 'tax' => 0.0, 'total' => 0.0, 'refunded' => 0.0 ];
+        $pay = [];
+        foreach ( $live as $o ) {
+            $sum['subtotal'] += (float) $o->get_subtotal();
+            $sum['discount'] += (float) $o->get_total_discount();
+            $sum['shipping'] += (float) $o->get_shipping_total();
+            $sum['fees']     += (float) $o->get_total_fees();
+            $sum['tax']      += (float) $o->get_total_tax();
+            $sum['total']    += (float) $o->get_total();
+            $sum['refunded'] += (float) $o->get_total_refunded();
+            $title            = trim( (string) $o->get_payment_method_title() );
+            if ( '' !== $title ) {
+                $pay[ $title ] = true;
+            }
+        }
+        $money = function ( $amount ) use ( $order ) {
+            $currency = method_exists( $order, 'get_currency' ) ? (string) $order->get_currency() : '';
+            return $amount < 0 ? '-' . wc_price( -$amount, [ 'currency' => $currency ] ) : wc_price( $amount, [ 'currency' => $currency ] );
+        };
+        $out = [ 'cart_subtotal' => [ 'label' => 'Subtotal', 'value' => $money( $sum['subtotal'] ) ] ];
+        if ( $sum['discount'] > 0.004 ) {
+            $out['discount'] = [ 'label' => 'Discount', 'value' => $money( -$sum['discount'] ) ];
+        }
+        $out['shipping'] = [ 'label' => 'Shipping', 'value' => $money( $sum['shipping'] ) ];
+        if ( abs( $sum['fees'] ) > 0.004 ) {
+            $out['fishotel_fees'] = [ 'label' => 'Fees and credits', 'value' => $money( $sum['fees'] ) ];
+        }
+        if ( $sum['tax'] > 0.004 ) {
+            $out['fishotel_tax'] = [ 'label' => 'Tax', 'value' => $money( $sum['tax'] ) ];
+        }
+        if ( $pay ) {
+            $out['payment_method'] = [ 'label' => 'Payment method', 'value' => esc_html( implode( ', ', array_keys( $pay ) ) ) ];
+        }
+        $out['fishotel_total'] = [ 'label' => 'Total', 'value' => $money( $sum['total'] ) ];
+        if ( $sum['refunded'] > 0.004 ) {
+            $out['fishotel_refunded'] = [ 'label' => 'Refunded', 'value' => $money( -$sum['refunded'] ) ];
+            $out['fishotel_net']      = [ 'label' => 'Total after refunds', 'value' => $money( $sum['total'] - $sum['refunded'] ) ];
+        }
+        return $out;
     }
 
     /**
@@ -745,15 +865,32 @@ class FisHotel_Ship_Day_Paperwork {
         if ( self::INVOICE_DOC !== (string) $document_type || ! is_object( $order ) || ! method_exists( $order, 'get_id' ) ) {
             return;
         }
-        $off = self::$left_off[ (int) $order->get_id() ] ?? [];
-        if ( ! $off ) {
-            return;
+        $off   = self::$left_off[ (int) $order->get_id() ] ?? [];
+        $live  = self::$box_live[ (int) $order->get_id() ] ?? [];
+        $lines = [];
+        if ( $live ) {
+            $numbers = [];
+            foreach ( $live as $o ) {
+                $numbers[] = '#' . $o->get_order_number();
+            }
+            $lines[] = 'In this box: orders ' . implode( ', ', $numbers ) . '. The totals above are what was paid for those orders, shipping included.';
+            foreach ( $live as $o ) {
+                $said = trim( (string) $o->get_customer_note() );
+                if ( '' !== $said ) {
+                    $lines[] = 'Note from the customer on #' . $o->get_order_number() . ': ' . $said;
+                }
+            }
         }
-        $parts = [];
-        foreach ( $off as $line ) {
-            $parts[] = $line['name'] . ' × ' . $line['qty'] . ( '' !== $line['price'] ? ' (' . $line['price'] . ')' : '' ) . ( 'ea' === $line['why'] ? ' — the supplier ships it' : '' );
+        if ( $off ) {
+            $parts = [];
+            foreach ( $off as $line ) {
+                $parts[] = $line['name'] . ' × ' . $line['qty'] . ( '' !== $line['price'] ? ' (' . $line['price'] . ')' : '' ) . ( 'ea' === $line['why'] ? ' — the supplier ships it' : '' );
+            }
+            $lines[] = 'Not in this box, so not listed above: ' . implode( '; ', $parts ) . '. The totals above still include them.';
         }
-        echo '<p class="fishotel-packing-copy-note" style="margin-top:4mm;font-size:9pt;">' . esc_html( 'Not in this box, so not listed above: ' . implode( '; ', $parts ) . '. The totals above still include them.' ) . '</p>';
+        foreach ( $lines as $text ) {
+            echo '<p class="fishotel-packing-copy-note" style="margin-top:4mm;font-size:9pt;">' . esc_html( $text ) . '</p>';
+        }
     }
 
     /** One order's line items as the plain arrays invoice_product_ids() reads. */
@@ -891,14 +1028,23 @@ class FisHotel_Ship_Day_Paperwork {
             }
             $invoices = [];
             $products = [];
+            $make     = [];
             if ( $wpo ) {
-                foreach ( self::box_invoice_orders( $in_box, $dest['label'], $warnings ) as $o ) {
+                $to_make = [];
+                foreach ( self::box_invoice_orders( $in_box, $dest['label'], $warnings, $to_make ) as $o ) {
                     $number = (string) $o->get_order_number();
                     $url    = self::invoice_url( $o );
                     if ( '' === $url ) {
                         $warnings[] = 'Order #' . $number . ': the invoice plugin gave no invoice link — its invoice is not in the file.';
                     } else {
                         $invoices[] = [ 'order_id' => (int) $o->get_id(), 'number' => $number, 'url' => self::packing_copy_url( $url ) ];
+                    }
+                }
+                // Made, not printed: the plugin's plain link (never the packing copy).
+                foreach ( $to_make as $o ) {
+                    $url = self::invoice_url( $o );
+                    if ( '' !== $url ) {
+                        $make[] = [ 'order_id' => (int) $o->get_id(), 'number' => (string) $o->get_order_number(), 'url' => $url ];
                     }
                 }
             }
@@ -921,6 +1067,7 @@ class FisHotel_Ship_Day_Paperwork {
                 'label'    => $dest['label'],
                 'customer' => $dest['customer'],
                 'invoices' => $invoices,
+                'make'     => $make,
                 'sheets'   => $products,
             ];
         }
@@ -1140,7 +1287,7 @@ class FisHotel_Ship_Day_Paperwork {
         $h .= '<input type="number" id="fh-sd-label-copies" name="label_copies" min="1" max="' . (int) self::MAX_COPIES . '" value="' . (int) $settings['label_copies'] . '" style="width:80px;padding:5px 8px;border-radius:4px;border:1px solid #555;background:#2a2a2a;color:#fff;"></p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Upload the PDFs once under <a href="' . esc_url( admin_url( 'media-new.php' ) ) . '" style="color:#2986cc;">Media &rarr; Add New</a>, then choose them here. A file that is not chosen is skipped with a warning.</p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Print Watcher: in Chrome or Edge on the shop PC, <strong>Send to the printers</strong> puts the two files straight into the Print Watcher&rsquo;s folder (Documents &rarr; FisHotel-PrintQueue), and the Print Watcher prints each on its own printer. Choose the folder once; that browser remembers it (&ldquo;change&rdquo; picks another, &ldquo;forget&rdquo; stops using it). The Print Watcher must be running &mdash; the fish icon near the clock. Nothing about it is saved on the website, and the links to open or download each file stay as they are.</p>';
-        $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Invoices (Brother): A combined box gets ONE invoice, the combined order&rsquo;s, which lists every order in the box. A box with only one order left, an order on its own and a local pickup get that order&rsquo;s own invoice. When the combined invoice cannot be trusted (an order in the box was cancelled, the orders are for different customers or addresses, the items do not match, or the invoice plugin gives none), each order&rsquo;s own invoice is printed and a line above says why. An order with nothing to pack (only gift cards or items the supplier ships) gets no invoice; the Today page then keeps showing &ldquo;no invoice PDF yet&rdquo; for it, which is expected. On the printed invoice, gift cards and items the supplier ships are left off, with one line under the totals naming them; the invoice the customer gets by e-mail or opens in My Account is not changed.</p>';
+        $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Invoices (Brother): A combined box gets ONE invoice, the combined order&rsquo;s, which lists every order in the box. A box with only one order left, an order on its own and a local pickup get that order&rsquo;s own invoice. On the printed combined invoice the totals are what was paid for the orders in the box (shipping, discounts and payment included), and a line under them gives the customer&rsquo;s own order numbers and notes. Each order&rsquo;s own invoice is still made (not printed), so the customer keeps the Invoice button in My Account and the Today page counts it. When the combined invoice cannot be trusted (an order in the box was cancelled, the orders are for different customers, names or addresses, the combined order&rsquo;s own name or address is not the orders&rsquo;, the items do not match, the invoice plugin keeps stored copies, or it gives none), each order&rsquo;s own invoice is printed and a line above says why. An order with nothing to pack (only gift cards or items the supplier ships) gets no printed invoice; its own invoice is still made. On the printed invoice, gift cards and items the supplier ships are left off, with one line under the totals naming them; the invoice the customer gets by e-mail or opens in My Account is not changed.</p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Invoice product sheets (RX106HD): an invoice that checkout split into one line per fish gets no product sheet, because its paper invoice already lists every fish. An invoice kept as one line still gets its product sheet after the shipping labels.</p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Only Processing and Fulfillment boxes with something to box get paperwork; on-hold boxes, weather HOLD boxes and boxes with nothing left to ship are listed as warnings instead. The pick list and weather overview at the end of the Brother file are drawn from the same rows and words as the printed pick list, so they read the same but the layout is close, not identical.</p>';
         $h .= '<button type="submit" style="background:#1e6fa5;color:#fff;font-weight:700;border:none;border-radius:6px;padding:6px 18px;font-size:13px;cursor:pointer;">Save paperwork settings</button>';
