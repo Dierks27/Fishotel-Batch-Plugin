@@ -5705,6 +5705,10 @@ trait FisHotel_Admin {
         .fh-sd-boxname { font-size:11px; font-weight:700; }
         .fh-sd-tank { font-size:11px; font-weight:700; color:#000; white-space:nowrap; } /* the tank line under the fish: "Building 300, Tank 321" kept whole; the line breaks only between two tanks, never before a dot */
         .fh-sd-tank--unknown { font-weight:400; color:#555; }
+        .fh-sd-table tr.fh-sd-group td { background:#eee; border-top:2px solid #999; padding:7px 8px; font-size:13px; font-weight:700; color:#000; } /* 10.41: one heading per tank, in the order the tanks are walked (as Pull today) */
+        .fh-sd-table tr.fh-sd-group { page-break-after:avoid; break-after:avoid; }
+        .fh-sd-walk { margin:-6px 0 12px; font-size:12px; font-weight:700; color:#000; }
+        .fh-sd-rest { font-size:10px; color:#555; }
         .fh-sd-foot { margin:10px 0 4px; font-size:12px; }
         .fh-sd-legend { margin:0; font-size:10px; color:#444; }
         .fh-sd-notes { margin:12px 0 0 18px; padding:0; font-size:11px; }
@@ -5746,7 +5750,7 @@ trait FisHotel_Admin {
             .fh-sd-table { page-break-inside: auto; }
             .fh-sd-table tr { page-break-inside: avoid; }
             .fh-sd-table thead { display: table-header-group; }
-            .fh-sd-tone-green td, .fh-sd-tone-blue td, .fh-sd-tone-orange td, .fh-sd-tone-amber td, .fh-sd-tone-red td, .fh-sd-tone-grey td, .fh-sd-table th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            .fh-sd-tone-green td, .fh-sd-tone-blue td, .fh-sd-tone-orange td, .fh-sd-tone-amber td, .fh-sd-tone-red td, .fh-sd-tone-grey td, .fh-sd-table tr.fh-sd-group td, .fh-sd-table th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
             .fh-packing-page-break { page-break-after: always; }
             .fh-packing-list-order { border: 1px solid #999; break-inside: avoid; }
         }

@@ -290,17 +290,32 @@
                 var sub = layoutRuns(kit, [{ t: opts.sub, s: 'lede' }], width);
                 drawLines(kit, page, sub, MARGIN, y, width);
                 y -= linesHeight(sub) + 9;
+                if (opts.help) {
+                    // 10.41: the pick list in tank order says so under the date line.
+                    var help = layoutRuns(kit, [{ t: opts.help, s: 'b' }], width);
+                    drawLines(kit, page, help, MARGIN, y + 4.5, width);
+                    y -= linesHeight(help) + 4.5;
+                }
             }
             headerRow();
         }
 
-        newPage(true);
-        opts.rows.forEach(function (row) {
+        /** A row's cells laid out, and its height. A span row (a tank's heading) is one cell across the table. */
+        function measure(row) {
             var cells = row.cells.map(function (runs, i) {
-                return layoutRuns(kit, runs, cols[i] - 2 * padX);
+                return layoutRuns(kit, runs, (row.span ? width : cols[i]) - 2 * padX);
             });
-            var hgt = Math.max.apply(null, cells.map(linesHeight).concat([row.minHeight || 0])) + 2 * padY;
-            if (y - hgt < MARGIN) {
+            return { cells: cells, hgt: Math.max.apply(null, cells.map(linesHeight).concat([row.minHeight || 0])) + 2 * padY };
+        }
+
+        newPage(true);
+        opts.rows.forEach(function (row, ri) {
+            var m = measure(row);
+            var cells = m.cells;
+            var hgt = m.hgt;
+            // A heading never stays alone at the foot of a page: it goes down with its first row.
+            var next = row.keepNext && opts.rows[ri + 1] ? measure(opts.rows[ri + 1]).hgt : 0;
+            if (y - hgt - next < MARGIN) {
                 newPage(false);
             }
             if (row.fill) {
@@ -310,6 +325,10 @@
                 page.drawLine({ start: { x: MARGIN, y: y }, end: { x: MARGIN + width, y: y }, thickness: 1.5, color: hex(L, '#999999') });
             }
             var x = MARGIN;
+            if (row.span) {
+                drawLines(kit, page, cells[0], x + padX, y - padY, width - 2 * padX, 'left');
+                cells = [];
+            }
             cells.forEach(function (lines, i) {
                 if (row.checkbox && i === 0) {
                     page.drawRectangle({ x: x + (cols[0] - 10.5) / 2, y: y - padY - 10.5, width: 10.5, height: 10.5, borderColor: hex(L, '#000000'), borderWidth: 0.9, color: hex(L, '#ffffff') });
@@ -350,6 +369,25 @@
         return { page: page, y: y };
     }
 
+    /**
+     * The pick list's rows as table rows: a fish row with its tick box, or
+     * (10.41, the list in tank order) a tank's heading — one grey cell across
+     * the table, kept with the row under it.
+     */
+    function pickTableRows(pick) {
+        return (pick.rows || []).map(function (r) {
+            if (r.head) {
+                return { cells: [r.head], span: true, checkbox: false, fill: '#eeeeee', topRule: true, keepNext: true };
+            }
+            return {
+                cells: [[], [{ t: String(r.qty), s: 'n' }], r.fish, r.order, r.dest],
+                checkbox: true,
+                minHeight: 10.5,
+                topRule: !!r.first
+            };
+        });
+    }
+
     /** The pick list page(s), as render_pick_list() prints them. */
     function drawPickList(kit, pick) {
         // Pick, Qty 40px, Order 170px, Destination 190px of a 720px line (7.5in), as the print CSS; Pick a little
@@ -358,17 +396,11 @@
         var at = drawTablePages(kit, {
             title: pick.title,
             sub: pick.sub,
+            help: pick.help || '',
             head: pick.head,
             widths: widths,
             aligns: ['center', 'center', 'left', 'left', 'left'],
-            rows: (pick.rows || []).map(function (r) {
-                return {
-                    cells: [[], [{ t: String(r.qty), s: 'n' }], r.fish, r.order, r.dest],
-                    checkbox: true,
-                    minHeight: 10.5,
-                    topRule: !!r.first
-                };
-            })
+            rows: pickTableRows(pick)
         });
         return drawParagraphs(kit, at, [
             { text: pick.foot, style: { font: kit.bold, size: 9, color: '#000000' }, before: 7.5 },
@@ -996,6 +1028,8 @@
         wrapText: wrapText,
         layoutRuns: layoutRuns,
         makeKit: makeKit,
+        pickTableRows: pickTableRows,
+        drawPickList: drawPickList,
         repeatIndices: repeatIndices,
         bindPage: bindPage,
         bindPickups: bindPickups

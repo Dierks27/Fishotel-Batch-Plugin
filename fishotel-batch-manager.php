@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.41 - Pick list: the tank on its own line under each fish; the legend names the tanks page Systems. Ready for the One FisHotel menu (Holidays and Blocked Dates link ids; Arcade for admins only). Plain words: the draft's Pass button, the Last Call Rounds help
+ * Description:       v10.41 - Pick list in tank order, the same as Pull today: one block per tank, then Tank not known, then dry goods. Ready for the One FisHotel menu (Holidays and Blocked Dates link ids; Arcade for admins only). Plain words: the draft's Pass button, the Last Call Rounds help
  * Version:           10.41
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager

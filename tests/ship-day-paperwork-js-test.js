@@ -291,6 +291,59 @@ async function main() {
         check('two tanks that do not fit on one line wrap only between the tanks, the dot with the second', JSON.stringify(two) === JSON.stringify(['Sample|Goby', 'Building 300, Tank 321 (2)', '· Building 300, Tank 322 (1)']), JSON.stringify(two));
     }
 
+    section('the pick list in tank order (10.41): a heading row per tank, the help line');
+    check('pickTableRows() and drawPickList() are there', typeof paper.pickTableRows === 'function' && typeof paper.drawPickList === 'function');
+    if (typeof paper.pickTableRows === 'function' && typeof paper.drawPickList === 'function') {
+        var headRuns = [{ t: 'Building 100, Tank 121', s: 'b' }, { t: '· 2 fish', s: 'n' }];
+        var mapped = paper.pickTableRows({ rows: [{ head: headRuns }, pickRow(false, 2, 'Firefish Test', 'Order #703')] });
+        check('a heading: one cell across the whole table, grey, a rule above, no tick box, kept with the next row', mapped.length === 2 && mapped[0].span === true && mapped[0].checkbox === false && mapped[0].fill === '#eeeeee' && mapped[0].topRule === true && mapped[0].keepNext === true && JSON.stringify(mapped[0].cells) === JSON.stringify([headRuns]), JSON.stringify(mapped[0]));
+        check('a fish row: as before (five cells, its tick box)', mapped[1].cells.length === 5 && mapped[1].checkbox === true && mapped[1].topRule === false && !mapped[1].span);
+        var plain = paper.pickTableRows({ rows: [pickRow(true, 1, 'Yellow Tang', 'Order #102')] });
+        check('a list by order: rows exactly as before', plain.length === 1 && plain[0].checkbox === true && plain[0].topRule === true && plain[0].minHeight === 10.5 && !plain[0].span && !plain[0].keepNext);
+        var spyDoc = async function () {
+            var doc = await L.PDFDocument.create();
+            var kit = await paper.makeKit(L, doc);
+            var log = [];
+            var add = doc.addPage.bind(doc);
+            doc.addPage = function (size) {
+                var pg = add(size);
+                var n = doc.getPageCount();
+                var dt = pg.drawText.bind(pg);
+                pg.drawText = function (t, o) { log.push({ t: t, page: n, y: o.y }); return dt(t, o); };
+                return pg;
+            };
+            return { kit: kit, log: log, doc: doc };
+        };
+        var one = await spyDoc();
+        paper.drawPickList(one.kit, Object.assign(pages([{ head: headRuns }, pickRow(false, 2, 'Firefish Test', 'Order #703')]).pick, { help: 'In the order you walk the tanks, the same as Pull today.' }));
+        var said = one.log.map(function (e) { return e.t; });
+        var at = function (t) { return said.indexOf(t); };
+        // drawText is called word by word.
+        check('the help line is drawn under the date line, above the table', at('walk') > at('orders') && at('walk') < at('Qty') && at('orders') >= 0, JSON.stringify(said.slice(0, 40)));
+        check('the heading is drawn under the table header: the tank name, then the count, then its fish', at('Building') > at('Destination') && said.indexOf('fish', at('Building')) > at('121') && at('Firefish') > said.indexOf('fish', at('Building')), JSON.stringify(said));
+        var none = await spyDoc();
+        paper.drawPickList(none.kit, pages([pickRow(true, 1, 'Yellow Tang', 'Order #102')]).pick);
+        check('no help: nothing drawn between the date line and the table (as before)', none.log.map(function (e) { return e.t; }).indexOf('In') === -1);
+        // Wherever a heading falls, it never stands alone at the foot of a page: its first fish is on the same page.
+        var alone = [];
+        for (var fill = 20; fill <= 45; fill++) {
+            var rows = [];
+            for (var k = 0; k < fill; k++) {
+                rows.push(pickRow(false, 1, 'Filler' + k, ''));
+            }
+            rows.push({ head: [{ t: 'HEADZ', s: 'b' }] });
+            rows.push(pickRow(false, 1, 'FIRSTZ', ''));
+            var sp = await spyDoc();
+            paper.drawPickList(sp.kit, pages(rows).pick);
+            var h = sp.log.filter(function (e) { return e.t === 'HEADZ'; })[0];
+            var f = sp.log.filter(function (e) { return e.t === 'FIRSTZ'; })[0];
+            if (!h || !f || h.page !== f.page) {
+                alone.push(fill);
+            }
+        }
+        check('a heading is never left alone at the foot of a page (20 to 45 rows before it)', alone.length === 0, JSON.stringify(alone));
+    }
+
     if (process.argv[2]) {
         // Write sample files for a look (node tests/ship-day-paperwork-js-test.js <dir>).
         var fs = require('fs');
