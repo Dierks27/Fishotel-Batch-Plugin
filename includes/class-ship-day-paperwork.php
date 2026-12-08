@@ -603,22 +603,42 @@ class FisHotel_Ship_Day_Paperwork {
     }
 
     /**
-     * Whether the invoice plugin would make an invoice for this order: it
-     * answers false when its settings refuse one (not enabled, or "disable
-     * for" this order's status, e.g. the combined order's Fulfillment status)
-     * and it gives a link. wcpdf_get_document( ..., false ) never makes or
-     * numbers an invoice — it only reads (init only runs with true).
+     * The invoice plugin's own invoice settings (its option
+     * wpo_wcpdf_documents_settings_invoice: 'enabled', 'disable_for_statuses',
+     * 'archive_pdf', ...), read as stored. Read here instead of building the
+     * plugin's document object, because building one stores a copy of the
+     * invoice settings on the order the first time (OrderDocument's
+     * constructor → save_settings()): the plan writes nothing.
+     */
+    public static function invoice_settings() {
+        $s = function_exists( 'get_option' ) ? get_option( 'wpo_wcpdf_documents_settings_invoice', [] ) : [];
+        return is_array( $s ) ? $s : [];
+    }
+
+    /**
+     * Whether the invoice plugin would make an invoice for this order, by its
+     * own rules (OrderDocument::is_allowed()): the invoice is switched on, and
+     * — for an order with no invoice yet — its status is not one the settings
+     * "disable for" (the combined order's status is Fulfillment). Plus a
+     * link. Reads only.
      */
     public static function invoice_allowed( $order ) {
         if ( ! self::invoice_plugin_active() || ! is_object( $order ) ) {
             return false;
         }
-        try {
-            if ( ! is_object( wcpdf_get_document( self::INVOICE_DOC, $order, false ) ) ) {
-                return false;
-            }
-        } catch ( \Throwable $e ) {
+        $settings = self::invoice_settings();
+        if ( empty( $settings['enabled'] ) ) {
             return false;
+        }
+        $made = method_exists( $order, 'get_meta' ) && '' !== trim( (string) FisHotel_Ship_Day::scalar_meta( $order->get_meta( '_wcpdf_invoice_number' ) ) );
+        if ( ! $made && ! empty( $settings['disable_for_statuses'] ) && method_exists( $order, 'get_status' ) ) {
+            $status = (string) $order->get_status();
+            foreach ( (array) $settings['disable_for_statuses'] as $off ) {
+                $off = (string) $off;
+                if ( ( 0 === strpos( $off, 'wc-' ) ? substr( $off, 3 ) : $off ) === $status ) {
+                    return false;
+                }
+            }
         }
         return '' !== self::invoice_url( $order );
     }
@@ -664,17 +684,8 @@ class FisHotel_Ship_Day_Paperwork {
         if ( ! is_array( $items ) || self::INVOICE_DOC !== (string) $document_type || ! is_object( $order ) || ! method_exists( $order, 'get_id' ) || ! self::is_packing_copy_request() ) {
             return $items;
         }
-        try {
-            $doc = function_exists( 'wcpdf_get_document' ) ? wcpdf_get_document( self::INVOICE_DOC, $order, false ) : null;
-            if ( ! is_object( $doc ) || ! method_exists( $doc, 'get_settings' ) ) {
-                return $items;
-            }
-            $settings = $doc->get_settings( true );
-            if ( ! is_array( $settings ) || ! empty( $settings['archive_pdf'] ) ) {
-                return $items;
-            }
-        } catch ( \Throwable $e ) {
-            return $items;
+        if ( ! empty( self::invoice_settings()['archive_pdf'] ) ) {
+            return $items; // the plugin keeps a stored copy of its PDFs: that copy could be the one e-mailed later
         }
         $kept = [];
         $off  = [];

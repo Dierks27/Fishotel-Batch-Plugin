@@ -813,10 +813,10 @@ $GLOBALS['fh_orders'][400] = fh_box( 400, [ 401, 402 ], $thu );
 $GLOBALS['fh_orders'][410] = fh_box( 410, [ 411, 412 ], $thu );
 $GLOBALS['fh_orders'][420] = fh_box( 420, [ 421, 422, 423 ], $thu );
 $GLOBALS['fh_wpo_no_link'] = [ 380 => true ];
-$GLOBALS['fh_wpo_refuse']  = [ 385 => true ];
 $GLOBALS['fh_wpo_doc_asked'] = [];
 $GLOBALS['fh_wpo_link_calls'] = [];
-$GLOBALS['fh_options'] = [ 'fishotel_ship_day_paperwork' => [ 'acclimation_id' => 501, 'labels_id' => 502, 'label_copies' => 2 ] ];
+$wpo_invoice_on = [ 'enabled' => '1', 'display_number' => 'invoice_number' ]; // the invoice plugin's own invoice settings (option wpo_wcpdf_documents_settings_invoice)
+$GLOBALS['fh_options'] = [ 'fishotel_ship_day_paperwork' => [ 'acclimation_id' => 501, 'labels_id' => 502, 'label_copies' => 2 ], 'wpo_wcpdf_documents_settings_invoice' => $wpo_invoice_on ];
 $GLOBALS['fh_writes']  = 0;
 $GLOBALS['fh_wpo_doc_calls'] = 0;
 $planb = FisHotel_Ship_Day_Paperwork::plan( '2026-12-17' );
@@ -847,19 +847,35 @@ check( '... and the panel says so', 1 === $warn( '/^No invoice: nothing to pack 
 check( 'a box with one supplier-shipped line among fish: ONE invoice, the combined order\'s (#370)', [ 370 ] === $inv_ids( 370 ) && 0 === $warn( '/#370/' ), $wjson );
 check( 'no link from the invoice plugin for the combined order: each order\'s own invoice (381, 382)', [ 381, 382 ] === $inv_ids( 380 ), json_encode( $inv_ids( 380 ) ) );
 check( '... and one plain warning saying why', 1 === $warn( '/^Order #380 \(combined: #381, #382\): the invoice plugin gave no invoice for the combined order #380, so each order\'s own invoice is printed instead\.$/' ), $wjson );
-check( 'the invoice plugin\'s settings refuse an invoice for the combined order: each order\'s own invoice and the same warning', [ 386, 387 ] === $inv_ids( 385 ) && 1 === $warn( '/^Order #385 \(combined: #386, #387\): the invoice plugin gave no invoice for the combined order #385/' ), $wjson );
+check( 'another box of 2 the invoice plugin allows: the combined order\'s invoice (#385)', [ 385 ] === $inv_ids( 385 ), json_encode( $inv_ids( 385 ) ) );
 check( 'the combined invoice does not match the orders (a line added later): each order\'s own invoice and one plain warning', [ 391, 392 ] === $inv_ids( 390 ) && 1 === $warn( '/^Order #390 \(combined: #391, #392\): the items on the combined invoice do not match the orders in this box, so each order\'s own invoice is printed instead of the combined one\.$/' ), $wjson );
 check( 'an order of only a gift card: NO invoice, and the panel says so', [] === $inv_ids( 395 ) && 1 === $warn( '/^No invoice: nothing to pack in Order #395 — only gift cards or items the supplier ships\.$/' ), $wjson );
 check( 'a box of two where one order is only a gift card: the other order\'s own invoice (#401), and a line for #402', [ 401 ] === $inv_ids( 400 ) && 1 === $warn( '/^No invoice: nothing to pack in #402 — only gift cards or items the supplier ships\.$/' ), json_encode( $inv_ids( 400 ) ) . $wjson );
 check( 'a box of two where one order is only a supplier-shipped line: the other order\'s own invoice (#411), and a line for #412', [ 411 ] === $inv_ids( 410 ) && 1 === $warn( '/^No invoice: nothing to pack in #412 — only gift cards or items the supplier ships\.$/' ), json_encode( $inv_ids( 410 ) ) . $wjson );
 check( 'a box of three where one order is only a gift card: still two orders to pack, so the combined invoice (#420)', [ 420 ] === $inv_ids( 420 ), json_encode( $inv_ids( 420 ) ) );
 check( 'acclimation sheets and labels: every box keeps them (the gift-card box too — only the invoice list changed)', 16 === count( $planb['boxes'] ) && 501 === $planb['acclimation']['id'] && 502 === $planb['labels']['id'] && 2 === $planb['label_copies'] );
-check( 'the plan still never makes or numbers a document (asked only whether one is allowed), and writes nothing', 0 === $GLOBALS['fh_wpo_doc_calls'] && 0 === $GLOBALS['fh_writes'] && [] === array_filter( $GLOBALS['fh_wpo_doc_asked'], function ( $a ) { return true === $a[2]; } ) );
+check( 'the plan never makes or numbers a document, and writes nothing', 0 === $GLOBALS['fh_wpo_doc_calls'] && 0 === $GLOBALS['fh_writes'] );
+check( 'the plan never even builds the invoice plugin\'s document object (building one stores a copy of the invoice settings on the order): it reads the plugin\'s settings instead', [] === $GLOBALS['fh_wpo_doc_asked'], json_encode( $GLOBALS['fh_wpo_doc_asked'] ) );
 check( 'the invoice plugin is never asked about an order that gets no invoice (gift-card-only #361, #362, #395, #402)', [] === array_filter( $GLOBALS['fh_wpo_link_calls'], function ( $c ) { return in_array( $c[0], [ 361, 362, 360, 395, 402, 412 ], true ); } ), json_encode( $GLOBALS['fh_wpo_link_calls'] ) );
 check( 'the plan JSON-encodes', false !== json_encode( $planb ) );
 $pickb = FisHotel_Ship_Day::render( '2026-12-17', false )['html'];
 check( 'the pick list is untouched: the gift card is still listed as a line of #312, the supplier-shipped line still says (EA SHIPS)', false !== strpos( $pickb, 'Gift Card' ) && false !== strpos( $pickb, '(EA SHIPS)' ) );
-unset( $GLOBALS['fh_wpo_no_link'], $GLOBALS['fh_wpo_refuse'] );
+unset( $GLOBALS['fh_wpo_no_link'] );
+$GLOBALS['fh_options']['wpo_wcpdf_documents_settings_invoice'] = $wpo_invoice_on + [ 'disable_for_statuses' => [ 'wc-fulfillment' ] ];
+$GLOBALS['fh_orders'][310]->meta['_wcpdf_invoice_number'] = '41'; // box #310's combined invoice was made before
+$planr = FisHotel_Ship_Day_Paperwork::plan( '2026-12-17' );
+$br    = [];
+foreach ( $planr['boxes'] as $b ) {
+    $br[ (int) substr( strtok( $b['label'], ' ' ) === 'Order' ? strtok( ' ' ) : '', 1 ) ] = array_map( function ( $i ) { return $i['order_id']; }, $b['invoices'] );
+}
+check( 'the invoice plugin\'s settings say "disable for" the Fulfillment status: each order\'s own invoice (301, 302)', [ 301, 302 ] === $br[300], json_encode( $br[300] ) );
+check( '... and one plain warning saying why', 1 === count( preg_grep( '/^Order #300 \(combined: #301, #302\): the invoice plugin gave no invoice for the combined order #300, so each order\'s own invoice is printed instead\.$/', $planr['warnings'] ) ), json_encode( $planr['warnings'] ) );
+check( '... but a combined order whose invoice already exists is still printed (the plugin only refuses a NEW invoice by status)', [ 310 ] === $br[310], json_encode( $br[310] ) );
+$GLOBALS['fh_options']['wpo_wcpdf_documents_settings_invoice'] = [ 'enabled' => '' ];
+$planr = FisHotel_Ship_Day_Paperwork::plan( '2026-12-17' );
+check( 'the invoice switched off in the invoice plugin: no combined invoice is asked for (each order\'s own, as before)', 1 === count( preg_grep( '/^Order #300 .*gave no invoice for the combined order #300/', $planr['warnings'] ) ) );
+unset( $GLOBALS['fh_orders'][310]->meta['_wcpdf_invoice_number'] );
+$GLOBALS['fh_options']['wpo_wcpdf_documents_settings_invoice'] = $wpo_invoice_on;
 
 section( 'what has something to pack: the same lines the pick list boxes, minus gift cards' );
 $pc = function ( $o ) { return FisHotel_Ship_Day::pack_counts( $o ); };
@@ -912,9 +928,12 @@ check( 'the packing slip document is never changed', $all === $C::packing_copy_i
 $GLOBALS['fh_can'] = false;
 check( 'someone who cannot run the paperwork (a customer adding the mark by hand): every line stays', $all === $C::packing_copy_items( $all, $box310, 'invoice' ) );
 $GLOBALS['fh_can'] = true;
-$GLOBALS['fh_wpo_doc_settings'] = [ 'enabled' => '1', 'archive_pdf' => '1' ];
+$GLOBALS['fh_options']['wpo_wcpdf_documents_settings_invoice'] = $wpo_invoice_on + [ 'archive_pdf' => '1' ];
 check( 'the invoice plugin keeps a stored copy of each PDF ("archive"): every line stays (the stored copy could be the one e-mailed later)', $all === $C::packing_copy_items( $all, $box310, 'invoice' ) );
-unset( $GLOBALS['fh_wpo_doc_settings'] );
+$GLOBALS['fh_options']['wpo_wcpdf_documents_settings_invoice'] = $wpo_invoice_on;
+$GLOBALS['fh_wpo_doc_asked'] = [];
+$C::packing_copy_items( $all, $box310, 'invoice' );
+check( 'leaving lines off builds no document object of its own', [] === $GLOBALS['fh_wpo_doc_asked'] );
 $_GET = [ $C::COPY_VAR => '0' ];
 check( 'any other value of the mark: every line stays', $all === $C::packing_copy_items( $all, $box310, 'invoice' ) );
 $_GET = [];
@@ -990,7 +1009,7 @@ $send_at  = strpos( $page, '<div id="fh-sd-paperwork-send" style="display:none;'
 check( '... its box right under the files, empty and hidden until the script has something to show (no button in the page itself)', false !== $send_at && $send_at > $files_at && 1 === preg_match( '#<div id="fh-sd-paperwork-send" style="display:none;[^"]*"></div>#', $page ) && false === strpos( $page, 'fh-sd-pw-send' ) );
 check( '... plain words under Paperwork settings: what it does, the folder, that the Print Watcher must be running, how to change the folder, nothing saved on the website', false !== strpos( $page, '<strong>Send to the printers</strong> puts the two files straight into the Print Watcher&rsquo;s folder (Documents &rarr; FisHotel-PrintQueue)' ) && false !== strpos( $page, 'The Print Watcher must be running &mdash; the fish icon near the clock.' ) && false !== strpos( $page, '&ldquo;change&rdquo; picks another, &ldquo;forget&rdquo; stops using it' ) && false !== strpos( $page, 'Nothing about it is saved on the website' ) );
 $watcher_js = (string) file_get_contents( dirname( __DIR__ ) . '/assists/ship-day/print-watcher.js' );
-check( '... and the server has no part in it: the script makes no request, and the plugin has no new action, option or capability for it', 0 === preg_match( '/\bfetch\s*\(|XMLHttpRequest|sendBeacon|admin-ajax|wp-json|\.ajax\s*\(/', $watcher_js ) && 0 === preg_match( '/print[_-]?watcher/i', (string) file_get_contents( dirname( __DIR__ ) . '/fishotel-batch-manager.php' ) . (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-ajax.php' ) ) && 1 === preg_match_all( '/_option\s*\(/', (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-ship-day-paperwork.php' ) ) );
+check( '... and the server has no part in it: the script makes no request, and the plugin has no new action, option or capability for it', 0 === preg_match( '/\bfetch\s*\(|XMLHttpRequest|sendBeacon|admin-ajax|wp-json|\.ajax\s*\(/', $watcher_js ) && 0 === preg_match( '/print[_-]?watcher/i', (string) file_get_contents( dirname( __DIR__ ) . '/fishotel-batch-manager.php' ) . (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-ajax.php' ) ) && 0 === preg_match( '/(update|add|delete)_option\s*\(/', (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-ship-day-paperwork.php' ) ) && 2 === preg_match_all( '/get_option\s*\(/', (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-ship-day-paperwork.php' ) ) && 1 === preg_match_all( "/get_option\\( 'wpo_wcpdf_documents_settings_invoice'/", (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-ship-day-paperwork.php' ) ) ); // its own settings, and (10.42) a read of the invoice plugin's invoice settings
 check( 'the vendored library and its MIT licence are in the plugin', is_file( dirname( __DIR__ ) . '/assists/vendor/pdf-lib/pdf-lib.min.js' ) && false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/assists/vendor/pdf-lib/LICENSE.md' ), 'MIT License' ) );
 $GLOBALS['fh_can'] = false;
 $GLOBALS['fh_scripts'] = [];
