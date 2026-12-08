@@ -430,7 +430,9 @@ class FisHotel_Ship_Day_Paperwork {
      *
      *   - An order with nothing to pack (only gift cards and/or lines the
      *     supplier ships: FisHotel_Ship_Day::pack_counts()) gets no invoice
-     *     and one line "No invoice: nothing to pack in #N".
+     *     and one line "No invoice: nothing to pack in #N" — which adds that
+     *     the Today page keeps showing no invoice for it, unless the box's
+     *     combined invoice is printed (Today then counts the whole box done).
      *   - A combined box with TWO OR MORE orders left to pack: ONE invoice,
      *     the combined (fulfillment) order's — it lists every line of every
      *     order in the box — unless box_invoice_problem() finds a reason not
@@ -457,27 +459,36 @@ class FisHotel_Ship_Day_Paperwork {
             }
         }
         $why = ' — only gift cards or items the supplier ships.';
+        // FisHotel Tools' Today page counts an invoice as made when the box's
+        // combined order has one, or every order in it has its own: an order
+        // left without one stays "no invoice PDF yet" there, so the line says so.
+        $today = ' The Today page will keep saying "no invoice PDF yet" for it; that is expected.';
         if ( ! $pack ) {
             if ( $live ) {
-                $warnings[] = 'No invoice: nothing to pack in ' . $label . $why;
+                $warnings[] = 'No invoice: nothing to pack in ' . $label . $why . $today;
             }
             return [];
         }
+        $result      = $pack;
+        $box_warning = '';
+        if ( is_object( $wrapper ) && count( $pack ) >= 2 ) {
+            $problem = self::box_invoice_problem( $wrapper, $live );
+            if ( '' === $problem['reason'] && ! self::invoice_allowed( $wrapper ) ) {
+                $problem = [ 'reason' => 'no_link', 'order' => '' ];
+            }
+            if ( '' === $problem['reason'] ) {
+                $result = [ $wrapper ];
+            } else {
+                $box_warning = self::box_invoice_warning( $problem, $label, (string) $wrapper->get_order_number() );
+            }
+        }
         foreach ( $none as $o ) {
-            $warnings[] = 'No invoice: nothing to pack in #' . $o->get_order_number() . $why;
+            $warnings[] = 'No invoice: nothing to pack in #' . $o->get_order_number() . $why . ( [ $wrapper ] === $result ? '' : $today );
         }
-        if ( ! is_object( $wrapper ) || count( $pack ) < 2 ) {
-            return $pack;
+        if ( '' !== $box_warning ) {
+            $warnings[] = $box_warning;
         }
-        $problem = self::box_invoice_problem( $wrapper, $live );
-        if ( '' === $problem['reason'] && ! self::invoice_allowed( $wrapper ) ) {
-            $problem = [ 'reason' => 'no_link', 'order' => '' ];
-        }
-        if ( '' === $problem['reason'] ) {
-            return [ $wrapper ];
-        }
-        $warnings[] = self::box_invoice_warning( $problem, $label, (string) $wrapper->get_order_number() );
-        return $pack;
+        return $result;
     }
 
     /**
@@ -1129,7 +1140,7 @@ class FisHotel_Ship_Day_Paperwork {
         $h .= '<input type="number" id="fh-sd-label-copies" name="label_copies" min="1" max="' . (int) self::MAX_COPIES . '" value="' . (int) $settings['label_copies'] . '" style="width:80px;padding:5px 8px;border-radius:4px;border:1px solid #555;background:#2a2a2a;color:#fff;"></p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Upload the PDFs once under <a href="' . esc_url( admin_url( 'media-new.php' ) ) . '" style="color:#2986cc;">Media &rarr; Add New</a>, then choose them here. A file that is not chosen is skipped with a warning.</p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Print Watcher: in Chrome or Edge on the shop PC, <strong>Send to the printers</strong> puts the two files straight into the Print Watcher&rsquo;s folder (Documents &rarr; FisHotel-PrintQueue), and the Print Watcher prints each on its own printer. Choose the folder once; that browser remembers it (&ldquo;change&rdquo; picks another, &ldquo;forget&rdquo; stops using it). The Print Watcher must be running &mdash; the fish icon near the clock. Nothing about it is saved on the website, and the links to open or download each file stay as they are.</p>';
-        $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Invoices (Brother): A combined box gets ONE invoice, the combined order&rsquo;s, which lists every order in the box. A box with only one order left, an order on its own and a local pickup get that order&rsquo;s own invoice. When the combined invoice cannot be trusted (an order in the box was cancelled, the orders are for different customers or addresses, the items do not match, or the invoice plugin gives none), each order&rsquo;s own invoice is printed and a line above says why. An order with nothing to pack (only gift cards or items the supplier ships) gets no invoice. On the printed invoice, gift cards and items the supplier ships are left off, with one line under the totals naming them; the invoice the customer gets by e-mail or opens in My Account is not changed.</p>';
+        $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Invoices (Brother): A combined box gets ONE invoice, the combined order&rsquo;s, which lists every order in the box. A box with only one order left, an order on its own and a local pickup get that order&rsquo;s own invoice. When the combined invoice cannot be trusted (an order in the box was cancelled, the orders are for different customers or addresses, the items do not match, or the invoice plugin gives none), each order&rsquo;s own invoice is printed and a line above says why. An order with nothing to pack (only gift cards or items the supplier ships) gets no invoice; the Today page then keeps showing &ldquo;no invoice PDF yet&rdquo; for it, which is expected. On the printed invoice, gift cards and items the supplier ships are left off, with one line under the totals naming them; the invoice the customer gets by e-mail or opens in My Account is not changed.</p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Invoice product sheets (RX106HD): an invoice that checkout split into one line per fish gets no product sheet, because its paper invoice already lists every fish. An invoice kept as one line still gets its product sheet after the shipping labels.</p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Only Processing and Fulfillment boxes with something to box get paperwork; on-hold boxes, weather HOLD boxes and boxes with nothing left to ship are listed as warnings instead. The pick list and weather overview at the end of the Brother file are drawn from the same rows and words as the printed pick list, so they read the same but the layout is close, not identical.</p>';
         $h .= '<button type="submit" style="background:#1e6fa5;color:#fff;font-weight:700;border:none;border-radius:6px;padding:6px 18px;font-size:13px;cursor:pointer;">Save paperwork settings</button>';
