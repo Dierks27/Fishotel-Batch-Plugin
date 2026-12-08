@@ -793,15 +793,17 @@ class FisHotel_Ship_Day_Paperwork {
     }
 
     /**
-     * wpo_wcpdf_raw_order_totals (10.42.1): on the packing copy of a COMBINED
+     * wpo_wcpdf_woocommerce_totals, priority 30 — after the theme's refund
+     * rows (20) (10.42.1): on the packing copy of a COMBINED
      * order's invoice only (its lines were read by packing_copy_items() in
      * this request), the totals are what was paid for the orders in the box —
      * each summed over them: subtotal, discount, shipping, fees and credits,
      * tax, payment method, total, refunds. The combined order's own total is
      * its items' subtotal only (the theme sets it so), with no shipping,
      * discount, tax or payment. Every other order, request or document gets
-     * its totals as they came. Keys other than the plugin's own
-     * (fishotel_*) keep the plugin's refund handling off these rows.
+     * its totals as they came. The rows are the whole list (the combined
+     * order's own rows, refunds included, would be its items only); new rows
+     * have fishotel_* keys (the plugin hides a "payment_method" row).
      *
      * @param array  $totals The invoice plugin's totals rows (label, value).
      * @param object $order  The order.
@@ -846,7 +848,7 @@ class FisHotel_Ship_Day_Paperwork {
             $out['fishotel_tax'] = [ 'label' => 'Tax', 'value' => $money( $sum['tax'] ) ];
         }
         if ( $pay ) {
-            $out['payment_method'] = [ 'label' => 'Payment method', 'value' => esc_html( implode( ', ', array_keys( $pay ) ) ) ];
+            $out['fishotel_payment'] = [ 'label' => 'Payment method', 'value' => esc_html( implode( ', ', array_keys( $pay ) ) ) ];
         }
         $out['fishotel_total'] = [ 'label' => 'Total', 'value' => $money( $sum['total'] ) ];
         if ( $sum['refunded'] > 0.004 ) {
@@ -873,13 +875,8 @@ class FisHotel_Ship_Day_Paperwork {
             foreach ( $live as $o ) {
                 $numbers[] = '#' . $o->get_order_number();
             }
+            // (Their customer notes are already on it: the theme prints them on the combined invoice.)
             $lines[] = 'In this box: orders ' . implode( ', ', $numbers ) . '. The totals above are what was paid for those orders, shipping included.';
-            foreach ( $live as $o ) {
-                $said = trim( (string) $o->get_customer_note() );
-                if ( '' !== $said ) {
-                    $lines[] = 'Note from the customer on #' . $o->get_order_number() . ': ' . $said;
-                }
-            }
         }
         if ( $off ) {
             $parts = [];
@@ -1287,7 +1284,7 @@ class FisHotel_Ship_Day_Paperwork {
         $h .= '<input type="number" id="fh-sd-label-copies" name="label_copies" min="1" max="' . (int) self::MAX_COPIES . '" value="' . (int) $settings['label_copies'] . '" style="width:80px;padding:5px 8px;border-radius:4px;border:1px solid #555;background:#2a2a2a;color:#fff;"></p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Upload the PDFs once under <a href="' . esc_url( admin_url( 'media-new.php' ) ) . '" style="color:#2986cc;">Media &rarr; Add New</a>, then choose them here. A file that is not chosen is skipped with a warning.</p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Print Watcher: in Chrome or Edge on the shop PC, <strong>Send to the printers</strong> puts the two files straight into the Print Watcher&rsquo;s folder (Documents &rarr; FisHotel-PrintQueue), and the Print Watcher prints each on its own printer. Choose the folder once; that browser remembers it (&ldquo;change&rdquo; picks another, &ldquo;forget&rdquo; stops using it). The Print Watcher must be running &mdash; the fish icon near the clock. Nothing about it is saved on the website, and the links to open or download each file stay as they are.</p>';
-        $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Invoices (Brother): A combined box gets ONE invoice, the combined order&rsquo;s, which lists every order in the box. A box with only one order left, an order on its own and a local pickup get that order&rsquo;s own invoice. On the printed combined invoice the totals are what was paid for the orders in the box (shipping, discounts and payment included), and a line under them gives the customer&rsquo;s own order numbers and notes. Each order&rsquo;s own invoice is still made (not printed), so the customer keeps the Invoice button in My Account and the Today page counts it. When the combined invoice cannot be trusted (an order in the box was cancelled, the orders are for different customers, names or addresses, the combined order&rsquo;s own name or address is not the orders&rsquo;, the items do not match, the invoice plugin keeps stored copies, or it gives none), each order&rsquo;s own invoice is printed and a line above says why. An order with nothing to pack (only gift cards or items the supplier ships) gets no printed invoice; its own invoice is still made. On the printed invoice, gift cards and items the supplier ships are left off, with one line under the totals naming them; the invoice the customer gets by e-mail or opens in My Account is not changed.</p>';
+        $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Invoices (Brother): A combined box gets ONE invoice, the combined order&rsquo;s, which lists every order in the box. A box with only one order left, an order on its own and a local pickup get that order&rsquo;s own invoice. On the printed combined invoice the totals are what was paid for the orders in the box (shipping, discounts and payment included), and a line under them gives the customer&rsquo;s own order numbers. Each order&rsquo;s own invoice is still made (not printed), so the customer keeps the Invoice button in My Account and the Today page counts it. When the combined invoice cannot be trusted (an order in the box was cancelled, the orders are for different customers, names or addresses, the combined order&rsquo;s own name or address is not the orders&rsquo;, the items do not match, the invoice plugin keeps stored copies, or it gives none), each order&rsquo;s own invoice is printed and a line above says why. An order with nothing to pack (only gift cards or items the supplier ships) gets no printed invoice; its own invoice is still made. On the printed invoice, gift cards and items the supplier ships are left off, with one line under the totals naming them; the invoice the customer gets by e-mail or opens in My Account is not changed.</p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Invoice product sheets (RX106HD): an invoice that checkout split into one line per fish gets no product sheet, because its paper invoice already lists every fish. An invoice kept as one line still gets its product sheet after the shipping labels.</p>';
         $h .= '<p style="color:#aaa;font-size:12px;margin:6px 0;">Only Processing and Fulfillment boxes with something to box get paperwork; on-hold boxes, weather HOLD boxes and boxes with nothing left to ship are listed as warnings instead. The pick list and weather overview at the end of the Brother file are drawn from the same rows and words as the printed pick list, so they read the same but the layout is close, not identical.</p>';
         $h .= '<button type="submit" style="background:#1e6fa5;color:#fff;font-weight:700;border:none;border-radius:6px;padding:6px 18px;font-size:13px;cursor:pointer;">Save paperwork settings</button>';

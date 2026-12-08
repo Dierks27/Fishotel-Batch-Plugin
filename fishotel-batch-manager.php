@@ -345,7 +345,7 @@ class FisHotel_Batch_Manager {
         add_filter( 'wpo_wcpdf_order_items_data', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_items' ], 20, 3 );
         add_action( 'wpo_wcpdf_after_order_details', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_note' ], 10, 2 );
         // 10.42.1: the packing copy of a combined order's invoice shows what was paid for the orders in the box.
-        add_filter( 'wpo_wcpdf_raw_order_totals', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_totals' ], 20, 2 );
+        add_filter( 'wpo_wcpdf_woocommerce_totals', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_totals' ], 30, 2 );
 
         add_action( 'woocommerce_after_checkout_form', [$this, 'add_return_to_fish_button'] );
         add_action( 'woocommerce_thankyou', [$this, 'add_return_to_fish_button'] );

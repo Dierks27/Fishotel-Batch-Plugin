@@ -1032,11 +1032,9 @@ $vals = [];
 foreach ( (array) $tot as $k => $row ) {
     $vals[ $k ] = $row['label'] . ' ' . html_entity_decode( strip_tags( $row['value'] ), ENT_QUOTES );
 }
-check( 'the packing copy of box #310: subtotal, discount, shipping, fees and credits, tax, payment, total, refunded, total after refunds — summed over its orders', [ 'cart_subtotal' => 'Subtotal $210.00', 'discount' => 'Discount -$10.00', 'shipping' => 'Shipping $120.00', 'fishotel_fees' => 'Fees and credits -$5.00', 'fishotel_tax' => 'Tax $3.50', 'payment_method' => 'Payment method Card, Check', 'fishotel_total' => 'Total $318.50', 'fishotel_refunded' => 'Refunded -$20.00', 'fishotel_net' => 'Total after refunds $298.50' ] === $vals, json_encode( $vals ) );
+check( 'the packing copy of box #310: subtotal, discount, shipping, fees and credits, tax, payment (its own key: the invoice plugin hides a "payment_method" row), total, refunded, total after refunds — summed over its orders', [ 'cart_subtotal' => 'Subtotal $210.00', 'discount' => 'Discount -$10.00', 'shipping' => 'Shipping $120.00', 'fishotel_fees' => 'Fees and credits -$5.00', 'fishotel_tax' => 'Tax $3.50', 'fishotel_payment' => 'Payment method Card, Check', 'fishotel_total' => 'Total $318.50', 'fishotel_refunded' => 'Refunded -$20.00', 'fishotel_net' => 'Total after refunds $298.50' ] === $vals, json_encode( $vals ) );
 $note = fh_capture( function () use ( $C, $box310 ) { $C::packing_copy_note( 'invoice', $box310 ); } );
-check( '... and under the totals: the customer\'s own order numbers, and their notes', false !== strpos( $note, 'In this box: orders #311, #312, #313. The totals above are what was paid for those orders, shipping included.' ) && false !== strpos( $note, 'Note from the customer on #312: Please leave at the side door' ), $note );
-check( 'the note is escaped', false === strpos( fh_capture( function () use ( $C, $box310 ) { $GLOBALS['fh_orders'][312]->extra['get_customer_note'] = '<b>x</b>'; $C::packing_copy_items( [], $box310, 'invoice' ); $C::packing_copy_note( 'invoice', $box310 ); } ), '<b>x</b>' ) );
-$GLOBALS['fh_orders'][312]->extra['get_customer_note'] = 'Please leave at the side door';
+check( '... and under the totals: the customer\'s own order numbers (their notes are not repeated: the theme already prints them on the combined invoice)', false !== strpos( $note, 'In this box: orders #311, #312, #313. The totals above are what was paid for those orders, shipping included.' ) && false === strpos( $note, 'Please leave at the side door' ), $note );
 check( 'an order in no box: its totals as they came (they are already its own)', $theirs === $C::packing_copy_totals( $theirs, $o330 ) || ( $C::packing_copy_items( $copy_items( $o330 ), $o330, 'invoice' ) && $theirs === $C::packing_copy_totals( $theirs, $o330 ) ) );
 $C::packing_copy_items( $copy_items( $o330 ), $o330, 'invoice' );
 check( '... also after its lines were read for the packing copy', $theirs === $C::packing_copy_totals( $theirs, $o330 ) );
@@ -1047,7 +1045,7 @@ $GLOBALS['fh_can'] = false;
 check( 'someone who cannot run the paperwork: as they came', $theirs === $C::packing_copy_totals( $theirs, $box310 ) );
 $GLOBALS['fh_can'] = true;
 check( 'not an array: handed back as it came', 'x' === $C::packing_copy_totals( 'x', $box310 ) );
-check( 'the plugin hooks the invoice plugin\'s totals', false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/fishotel-batch-manager.php' ), "add_filter( 'wpo_wcpdf_raw_order_totals', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_totals' ], 20, 2 );" ) );
+check( 'the plugin hooks the invoice plugin\'s finished totals after the theme\'s refund rows (priority 20), so nothing re-adds the combined order\'s own figures', false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/fishotel-batch-manager.php' ), "add_filter( 'wpo_wcpdf_woocommerce_totals', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_totals' ], 30, 2 );" ) && false === strpos( (string) file_get_contents( dirname( __DIR__ ) . '/fishotel-batch-manager.php' ), 'wpo_wcpdf_raw_order_totals' ) );
 $C::packing_copy_items( $all, $box310, 'invoice' );
 check( 'the line under the totals prints on the invoice only, never on another document of the same request', '' === fh_capture( function () use ( $C, $box310 ) { $C::packing_copy_note( 'packing-slip', $box310 ); } ) );
 $_GET = [];
