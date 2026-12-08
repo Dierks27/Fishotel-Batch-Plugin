@@ -389,6 +389,13 @@ class FisHotel_Delivery_Rules {
         return $this->tz;
     }
 
+    /** The same list for an order with no live fish: every rule but the fish notice (staff typing a day on such an order). */
+    public function without_fish_notice() {
+        $copy              = clone $this;
+        $copy->fish_notice = false;
+        return $copy;
+    }
+
     /** "Now" as a DateTimeImmutable in the rules' zone. */
     public function now( $now = null ) {
         if ( $now instanceof DateTimeInterface ) {
@@ -723,13 +730,23 @@ class FisHotel_Delivery_Rules {
         return false;
     }
 
-    /** True when an order has a line of a product in a fish category (works for any way the order was made). */
+    /**
+     * True when an order has a line of a product in a fish category (works for any way the order was made).
+     * A paid invoice's fish lines (the theme's inc/invoice-lines.php) may carry no shop product: such a
+     * line is marked `_fh_invoice_fish` and names its invoice in `_fh_invoice_product_id`; either counts.
+     */
     public static function order_holds_fish( $order ) {
         if ( ! is_object( $order ) || ! method_exists( $order, 'get_items' ) ) {
             return false;
         }
         foreach ( $order->get_items() as $item ) {
+            if ( method_exists( $item, 'get_meta' ) && ! empty( $item->get_meta( '_fh_invoice_fish' ) ) ) {
+                return true;
+            }
             $ids = [ (int) $item->get_product_id() ];
+            if ( method_exists( $item, 'get_meta' ) ) {
+                $ids[] = (int) $item->get_meta( '_fh_invoice_product_id' );
+            }
             $variation_id = (int) $item->get_variation_id();
             if ( $variation_id && function_exists( 'wp_get_post_parent_id' ) ) {
                 $ids[] = (int) wp_get_post_parent_id( $variation_id );

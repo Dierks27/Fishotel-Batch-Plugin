@@ -194,7 +194,44 @@ if ( $has_fish_q ) {
     $o2 = new WC_Order( 4402, 'processing' );
     $o2->items = [ 1 => new FH_T_Item( 1, 'Test Fish Food', 1, 20 ) ];
     check( 'an order of fish food only does not', ! FisHotel_Delivery_Rules::order_holds_fish( $o2 ) );
+
+    // A paid invoice is written out as one line per fish; a fish the invoice
+    // does not tie to a shop product is saved with product id 0, and only the
+    // line's notes say it is an invoice fish (theme inc/invoice-lines.php).
+    $GLOBALS['fh_t']['terms'][40] = [ 'invoices' ];
+    $o3 = new WC_Order( 4403, 'processing' );
+    $o3->items = [ 1 => new FH_T_Item( 1, 'Test Invoice Fish', 1, 0 ) ];
+    $o3->items[1]->meta = [ '_fh_invoice_fish' => 1, '_fh_invoice_product_id' => 40 ];
+    check( 'a paid invoice whose fish line has no shop product of its own still holds fish', FisHotel_Delivery_Rules::order_holds_fish( $o3 ) );
+    $o4 = new WC_Order( 4404, 'processing' );
+    $o4->items = [ 1 => new FH_T_Item( 1, 'Test Invoice', 1, 0 ) ];
+    $o4->items[1]->meta = [ '_fh_invoice_product_id' => 40 ];
+    check( '… and so does a line that only names the invoice it came from', FisHotel_Delivery_Rules::order_holds_fish( $o4 ) );
+    $o5 = new WC_Order( 4405, 'processing' );
+    $o5->items = [ 1 => new FH_T_Item( 1, 'Test Fish Food', 1, 20 ) ];
+    $o5->items[1]->meta = [ '_fh_invoice_product_id' => 20 ];
+    check( '… but a line naming a product that is not an invoice or a fish does not', ! FisHotel_Delivery_Rules::order_holds_fish( $o5 ) );
 }
+
+section( 'Staff typing a day on the order screen: the fish notice is named only for an order with a fish' );
+fh_t_world( [ 'now' => '2026-12-01 12:00:00', 'options' => [ 'fishotel_shipping_min_advance' => 1, 'fishotel_pickup_enabled' => '0' ] ] );
+$staff_save = function ( $order, $posted ) use ( $host ) {
+    $_POST = [ 'fishotel_shipping_date_nonce' => 'ok', 'fishotel_shipping_date_admin' => $posted ];
+    $host->fishotel_shipping_date_admin_save( $order->get_id(), $order );
+    $_POST = [];
+};
+$dry = new WC_Order( 4410, 'processing' );
+$dry->items = [ 1 => new FH_T_Item( 1, 'Test Fish Food', 1, 20 ) ];
+$staff_save( $dry, '2026-12-02' );
+same( 'Tue Dec 1 12:00, dry goods set to Wed Dec 2: saved, and no "breaks a delivery rule" note', [ '2026-12-02', [] ], [ (string) $dry->get_meta( '_fishotel_shipping_date' ), $dry->notes ] );
+$wet = new WC_Order( 4411, 'processing' );
+$wet->items = [ 1 => new FH_T_Item( 1, 'Test Clownfish', 1, 10 ) ];
+$staff_save( $wet, '2026-12-02' );
+check( '… a fish order set to the same day: saved, with the note naming the 24 hours', '2026-12-02' === (string) $wet->get_meta( '_fishotel_shipping_date' ) && 1 === count( $wet->notes ) && false !== strpos( $wet->notes[0], 'breaks a delivery rule' ) && false !== strpos( $wet->notes[0], '24 hours' ), $wet->notes );
+$dry2 = new WC_Order( 4412, 'processing' );
+$dry2->items = [ 1 => new FH_T_Item( 1, 'Test Fish Food', 1, 20 ) ];
+$staff_save( $dry2, '2026-12-06' );
+check( '… a dry-goods order set to a Sunday still gets the note (other rules unchanged)', 1 === count( $dry2->notes ) && false !== strpos( $dry2->notes[0], 'breaks a delivery rule' ), $dry2->notes );
 
 /* ── Local pickup ── */
 section( 'Local pickup: the pickup day is the ship day (Min Advance Days = 1 → pickup notice 1 day)' );

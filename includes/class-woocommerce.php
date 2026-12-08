@@ -1065,7 +1065,11 @@ trait FisHotel_WooCommerce {
                     $order->update_meta_data( FisHotel_Pay_Day::META_STAFF, $date );
                 }
                 FisHotel_Order_Meta::update( $order, '_fishotel_shipping_date', $date ); // one save
-                $why = fishotel_delivery_rules()->why_not( $date, null, false );
+                $rules = fishotel_delivery_rules();
+                if ( ! FisHotel_Delivery_Rules::order_holds_fish( $order ) ) {
+                    $rules = $rules->without_fish_notice(); // the 24 hours are for live fish only
+                }
+                $why = $rules->why_not( $date, null, false );
                 if ( FisHotel_Delivery_Rules::CODE_OK !== $why['code'] ) {
                     $order->add_order_note(
                         'FISHOTEL NOTICE (admin override): delivery date set to ' . FisHotel_US_Dates::show( $date ) . ', which breaks a delivery rule — '
