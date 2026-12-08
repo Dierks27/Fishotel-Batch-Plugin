@@ -87,9 +87,10 @@
  * under the fish and its bag (tank_piece(): "Building 300, Tank 321" as one
  * piece, " · " before a second tank; the line wraps only between tanks).
  * 10.41, later: when at least one fish has a known tank, the printed list
- * (page and PDF) is in TANK ORDER, the same as FisHotel Tools' Pull today
- * list (pick_blocks()): one heading per tank, the fish under it, then "Tank
- * not known", then the dry goods; the tank line under each fish is left out
+ * (page and PDF) is in TANK ORDER, the same tank order as FisHotel Tools'
+ * Pull today list (pick_blocks()): one heading per tank, the fish under it,
+ * then "Tank not known", then "Look up on Pull today", then "Dry goods and
+ * other lines"; the tank line under each fish is left out
  * (the heading says it). Otherwise the list stays by order, as above.
  *
  * This file has no side effects at load time. The parsing / classification /
@@ -105,9 +106,9 @@ class FisHotel_Ship_Day {
 
     const NONCE_ACTION = 'fishotel_ship_day';
 
-    /** The legend's words for the tank beside a fish (10.40.2). */
     /** The help line over a pick list in tank order (10.41). */
-    const WALK_HELP = 'In the order you walk the tanks, the same as Pull today: catch every fish listed under a tank, bag them, then go on to the next tank. Fish whose tank is not known and the dry goods come last.';
+    const WALK_HELP = 'In the order you walk the tanks, the same tank order as Pull today: catch every fish listed under a tank, bag them, then go on to the next tank. Last come the fish whose tank is not known, the fish to look up on Pull today, then the dry goods and other lines.';
+    /** The legend's words for the tank beside a fish (10.40.2). */
     const TANK_LEGEND = 'Tank: the tank the fish is reserved in (FisHotel Tools, Systems) · Tank not known: no tank is on record for that fish — find it by name, then open Systems, To do tab, the list of fish that ship today, and under "It is in a tank already" pick the tank it is in';
     const LIMIT        = 200;
     const LOOKAHEAD    = 21;
@@ -1404,12 +1405,16 @@ class FisHotel_Ship_Day {
     }
 
     /**
-     * The pick list in tank order (10.41), the same order as FisHotel Tools'
-     * Pull today list: one block per tank — building by building (the
+     * The pick list in tank order (10.41), the same tank order as FisHotel
+     * Tools' Pull today list: one block per tank — building by building (the
      * building's id, as Reserve::pull() sorts), then tank by tank number;
-     * inside a tank by fish name, then order number — then "Tank not known"
-     * (fish with no known tank, in the list's order), then the dry goods
-     * (and every other row that is not a fish, in the list's order). A line
+     * inside a tank by the line's name (with its size), then order number
+     * (Pull today: by species, then the fish's own order number, so rows
+     * inside one tank can differ) — then "Tank not known"
+     * (fish with no known tank, in the list's order), then "Look up on Pull
+     * today" (fish FisHotel Tools was not asked about: an invoice kept as one
+     * line), then "Dry goods and other lines" (every row that is not a fish:
+     * dry goods, drop-shipped lines, "Nothing left to ship"; the list's order). A line
      * held in two tanks is one row under each tank with that tank's fish only
      * ('qty'), naming the rest of the line ('rest'). Pure: reads only the
      * rows build_destination() made, so it adds no read.
@@ -1422,6 +1427,7 @@ class FisHotel_Ship_Day {
     public static function pick_blocks( array $dests ) {
         $tanks   = [];
         $unknown = [];
+        $lookup  = [];
         $dry     = [];
         $any     = false;
         $at      = 0;
@@ -1434,7 +1440,11 @@ class FisHotel_Ship_Day {
                     $dry[] = $one;
                     continue;
                 }
-                $parts = isset( $row['tank'] ) && is_array( $row['tank'] ) ? array_values( $row['tank'] ) : [];
+                if ( ! isset( $row['tank'] ) || ! is_array( $row['tank'] ) ) {
+                    $lookup[] = $one; // FisHotel Tools was not asked about this fish (an invoice kept as one line): its tank is on Pull today
+                    continue;
+                }
+                $parts = array_values( $row['tank'] );
                 $known = [];
                 foreach ( $parts as $i => $part ) {
                     if ( is_array( $part ) && ! empty( $part['known'] ) && (int) ( $part['tank'] ?? 0 ) > 0 && (int) ( $part['qty'] ?? 0 ) > 0 ) {
@@ -1494,8 +1504,11 @@ class FisHotel_Ship_Day {
         if ( $unknown ) {
             $blocks[] = [ 'head' => 'Tank not known', 'count' => array_sum( array_column( $unknown, 'qty' ) ) . ' fish', 'rows' => $unknown ];
         }
+        if ( $lookup ) {
+            $blocks[] = [ 'head' => 'Look up on Pull today', 'count' => array_sum( array_column( $lookup, 'qty' ) ) . ' fish', 'rows' => $lookup ];
+        }
         if ( $dry ) {
-            $blocks[] = [ 'head' => 'Dry goods', 'count' => '', 'rows' => $dry ];
+            $blocks[] = [ 'head' => 'Dry goods and other lines', 'count' => '', 'rows' => $dry ];
         }
         return $blocks;
     }

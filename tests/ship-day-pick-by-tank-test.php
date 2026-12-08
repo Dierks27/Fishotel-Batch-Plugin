@@ -154,7 +154,7 @@ class FH_T_Order {
         return $this->id;
     }
     public function get_order_number() {
-        return (string) $this->id;
+        return (string) ( $this->meta['_number'] ?? $this->id );
     }
     public function get_status() {
         return $this->status;
@@ -361,7 +361,7 @@ $expect = [
     [ 'row', '1', 'Invented Hawkfish | from Sample Invoice', 'Order #702 | Maria Testwell', 'Sampleville, IA | (NOT CHECKED)' ],
     [ 'group', 'Tank not known · 1 fish' ],
     [ 'row', '1', 'Invented Basslet', 'Order #702 | Maria Testwell', 'Sampleville, IA | (NOT CHECKED)' ],
-    [ 'group', 'Dry goods' ],
+    [ 'group', 'Dry goods and other lines' ],
     [ 'row', '1', 'Sample Copper Test Kit (dry goods)', 'Order #701 | Nora Normalshop', 'Sampleville, IA | (NOT CHECKED)' ],
     [ 'row', '1', 'Sample FisHotel Sticker (dry goods)', 'Order #704 | Cody Sharetank', 'Mockton, WI | (NOT CHECKED)' ],
     [ 'row', '2', 'Sample FisHotel Sticker (dry goods)', 'Order #705 | Ada Aquarist', 'Mockton, WI | (NOT CHECKED)' ],
@@ -380,6 +380,8 @@ check( 'a tank heading spans the whole table', 7 === substr_count( $pick, '<tr c
 check( 'the heading: the tank name in bold', false !== strpos( $pick, '<tr class="fh-sd-group"><td colspan="5"><strong>Building 100, Tank 112</strong> &middot; 2 fish</td></tr>' ), $pick );
 check( 'a help line under the date says the list is in the order you walk the tanks, the same as Pull today', false !== strpos( $pick, '<p class="fh-sd-walk">' . esc_html( $walk ) . '</p>' ) && false !== strpos( $walk, 'the order you walk the tanks' ) && false !== strpos( $walk, 'Pull today' ), $pick );
 check( '… plain words: no "release", no "Clean Room", no "Take out today"', 0 === preg_match( '/releas|Clean Room|Take out today/i', $walk ) );
+check( '… it claims only the TANK order is Pull today\'s (inside a tank the rows go by fish name and order number)', false !== strpos( $walk, 'the same tank order as Pull today' ), $walk );
+check( '… and names what comes last: tank not known, Look up on Pull today, dry goods and other lines', false !== strpos( $walk, 'whose tank is not known' ) && false !== strpos( $walk, 'look up on Pull today' ) && false !== strpos( $walk, 'dry goods and other lines' ), $walk );
 check( 'the legend still says what Tank and Tank not known mean', false !== strpos( $pick, esc_html( FisHotel_Ship_Day::TANK_LEGEND ) ) );
 check( 'the totals line is unchanged: 8 fish · 4 dry goods · 5 orders', false !== strpos( $pick, '<strong>8 fish &middot; 4 dry goods &middot; 5 orders</strong>' ) && $on['fish'] === $before['fish'] && $on['orders'] === $before['orders'] );
 check( 'the on-screen summary above the list is unchanged', substr( $html, 0, (int) strpos( $html, 'fh-sd-print' ) ) === substr( $before_html, 0, (int) strpos( $before_html, 'fh-sd-print' ) ) );
@@ -458,7 +460,7 @@ foreach ( (array) ( $plan['pages']['pick']['rows'] ?? [] ) as $row ) {
 }
 check( 'the PDF rows read exactly as the page', $expect === $pdf, json_encode( $pdf, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
 $heads = array_values( array_filter( (array) ( $plan['pages']['pick']['rows'] ?? [] ), function ( $r ) { return isset( $r['head'] ); } ) );
-check( 'a heading: the tank name bold, then the count', [ [ 't' => 'Building 100, Tank 112', 's' => 'b' ], [ 't' => '· 2 fish', 's' => 'n' ] ] === ( $heads[0]['head'] ?? null ) && [ [ 't' => 'Dry goods', 's' => 'b' ] ] === ( $heads[6]['head'] ?? null ), json_encode( $heads ) );
+check( 'a heading: the tank name bold, then the count', [ [ 't' => 'Building 100, Tank 112', 's' => 'b' ], [ 't' => '· 2 fish', 's' => 'n' ] ] === ( $heads[0]['head'] ?? null ) && [ [ 't' => 'Dry goods and other lines', 's' => 'b' ] ] === ( $heads[6]['head'] ?? null ), json_encode( $heads ) );
 check( 'the help line is on the PDF too', $walk === ( $plan['pages']['pick']['help'] ?? null ) );
 check( 'the rest of the PDF page is unchanged (title, header, totals, legend)', $plan['pages']['pick']['title'] === $before_plan['pages']['pick']['title'] && $plan['pages']['pick']['head'] === $before_plan['pages']['pick']['head'] && $plan['pages']['pick']['foot'] === $before_plan['pages']['pick']['foot'] && false !== strpos( $plan['pages']['pick']['legend'], FisHotel_Ship_Day::TANK_LEGEND ) && $plan['pages']['weather'] === $before_plan['pages']['weather'] );
 check( 'the boxes keep their order', array_column( $plan['boxes'], 'label' ) === array_column( $before_plan['boxes'], 'label' ) );
@@ -482,6 +484,58 @@ $GLOBALS['fh_tank_calls'] = [];
 $goods = $pick_of( FisHotel_Ship_Day::render( '2026-12-10', true )['html'] );
 check( 'a day with only dry goods: Tools not asked, no block', [] === $GLOBALS['fh_tank_calls'] && false === strpos( $goods, 'fh-sd-group' ) );
 unset( $GLOBALS['fh_orders'][706] );
+
+section( 'A second day: order-number tie-break, same tank number in two buildings, escaping, EA, empty order, invoice kept as one line' );
+$GLOBALS['fh_terms'][40] = [ 'medications' ];
+$GLOBALS['fh_terms'][50] = [];
+$ea_kit  = new FH_T_Product( 40 );
+$kept    = new FH_T_Product( 50 );
+if ( ! function_exists( 'fishotel_is_ea_fulfilled_product' ) ) {
+    function fishotel_is_ea_fulfilled_product( $pid, $vid = 0 ) {
+        return 40 === (int) $pid;
+    }
+}
+$day2 = [ '_fishotel_shipping_date' => '2026-12-11' ];
+$GLOBALS['fh_orders'] += [
+    801 => new FH_T_Order( 801, 'processing', $day2 + [ '_number' => '801', '_addr' => [ 'Ivy', 'Listedfirst', 'Sampleville', 'IA' ] ], [ 31 => new FH_T_Item( 31, 'Firefish Test - 1-2"', 1, $fish ) ] ),
+    802 => new FH_T_Order( 802, 'processing', $day2 + [ '_number' => '699', '_addr' => [ 'Lou', 'Lownumber', 'Sampleville', 'IA' ] ], [ 32 => new FH_T_Item( 32, 'Firefish Test - 1-2"', 1, $fish ) ] ),
+    803 => new FH_T_Order( 803, 'processing', $day2 + [ '_addr' => [ 'Otto', 'Otherbuilding', 'Mockton', 'WI' ] ], [ 33 => new FH_T_Item( 33, 'Blue Test Tang - 2-3.5"', 1, $fish ) ] ),
+    804 => new FH_T_Order( 804, 'processing', $day2 + [ '_addr' => [ 'Eve', 'Dropship', 'Mockton', 'WI' ] ], [ 34 => new FH_T_Item( 34, 'Sample Drop-shipped Kit', 1, $ea_kit ) ] ),
+    805 => new FH_T_Order( 805, 'processing', $day2 + [ '_addr' => [ 'Ned', 'Nothingleft', 'Mockton', 'WI' ] ], [ 35 => new FH_T_Item( 35, 'Firefish Test - 1-2"', 0, $fish ) ] ),
+    806 => new FH_T_Order( 806, 'processing', $day2 + [ '_addr' => [ 'Kim', 'Keptinvoice', 'Mockton', 'WI' ] ], [ 36 => new FH_T_Item( 36, 'Kept Invoice (1/1/26)', 1, $kept, [ '_fh_invoice_lines' => '[{"name":"Invented Goby","qty":1,"price":"0","kind":"fish"}]' ] ) ] ),
+];
+$GLOBALS['fh_tank_answer'][31] = [ 'tanks' => [ $b100( 112, 1 ) ] ];
+$GLOBALS['fh_tank_answer'][32] = [ 'tanks' => [ $b100( 112, 1 ) ] ];
+$GLOBALS['fh_tank_answer'][33] = [ 'tanks' => [ [ 'building' => 'Building <3> & Co', 'building_id' => 3, 'tank' => 112, 'qty' => 1 ] ] ];
+$GLOBALS['fh_tank_calls'] = [];
+$p2    = $pick_of( FisHotel_Ship_Day::render( '2026-12-11', true )['html'] );
+$t6    = $table_of( $p2 );
+$rows6 = [];
+$on6   = '';
+foreach ( $t6 as $r ) {
+    if ( 'group' === $r[0] ) {
+        $on6 = $r[1];
+        continue;
+    }
+    $rows6[] = $on6 . ' => ' . $r[2] . ' / ' . explode( ' | ', $r[3] )[0];
+}
+check( 'inside a tank, the same fish: by order NUMBER (#699 before #801), not by where the order sits in the list', 0 === strpos( $rows6[0] ?? '', 'Building 100, Tank 112 · 2 fish => Firefish Test - 1-2" / Order #699' ) && 0 === strpos( $rows6[1] ?? '', 'Building 100, Tank 112 · 2 fish => Firefish Test - 1-2" / Order #801' ), json_encode( $rows6, JSON_UNESCAPED_SLASHES ) );
+check( 'the same tank number in two buildings: two blocks, never one', in_array( [ 'group', 'Building 100, Tank 112 · 2 fish' ], $t6, true ) && in_array( [ 'group', 'Building <3> & Co, Tank 112 · 1 fish' ], $t6, true ), json_encode( $t6, JSON_UNESCAPED_SLASHES ) );
+check( 'a building name is escaped in the tank heading', false !== strpos( $p2, '<strong>Building &lt;3&gt; &amp; Co, Tank 112</strong>' ) && false === strpos( $p2, 'Building <3>' ), $p2 );
+check( 'a drop-shipped (EA SHIPS) line: in the last block, never "Tank not known"', false === strpos( $p2, '<strong>Tank not known</strong>' ) && false !== strpos( (string) ( $rows6[ count( $rows6 ) - 2 ] ?? '' ), 'Dry goods and other lines => Sample Drop-shipped Kit' ), json_encode( $rows6, JSON_UNESCAPED_SLASHES ) );
+check( 'an order with nothing left to ship still shows, in the last block', false !== strpos( (string) end( $rows6 ), 'Dry goods and other lines => Nothing left to ship on this order (CHECK) / Order #805' ), json_encode( $rows6, JSON_UNESCAPED_SLASHES ) );
+check( 'a fish of an invoice kept as one line (no tank known to this list): under "Look up on Pull today", not "Tank not known"', in_array( [ 'group', 'Look up on Pull today · 1 fish' ], $t6, true ) && false !== strpos( implode( "\n", $rows6 ), 'Look up on Pull today · 1 fish => Invented Goby' ), json_encode( $t6, JSON_UNESCAPED_SLASHES ) );
+$heads6 = array_values( array_filter( $t6, function ( $r ) { return 'group' === $r[0]; } ) );
+check( 'block order: Building 100 tank 112, Building <3> tank 112, Look up on Pull today, Dry goods and other lines', [ 'Building 100, Tank 112 · 2 fish', 'Building <3> & Co, Tank 112 · 1 fish', 'Look up on Pull today · 1 fish', 'Dry goods and other lines' ] === array_column( $heads6, 1 ), json_encode( $heads6, JSON_UNESCAPED_SLASHES ) );
+$plan6 = FisHotel_Ship_Day_Paperwork::plan( '2026-12-11' );
+$pdf6  = [];
+foreach ( (array) ( $plan6['pages']['pick']['rows'] ?? [] ) as $row ) {
+    $pdf6[] = isset( $row['head'] ) ? [ 'group', $runs_text( $row['head'] ) ] : [ 'row', (string) $row['qty'], $runs_text( $row['fish'] ), $runs_text( $row['order'] ), $runs_text( $row['dest'] ) ];
+}
+check( 'the PDF reads the same, row for row', $t6 === $pdf6, json_encode( $pdf6, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
+foreach ( [ 801, 802, 803, 804, 805, 806 ] as $gone ) {
+    unset( $GLOBALS['fh_orders'][ $gone ] );
+}
 
 section( 'Elsewhere the rows are unchanged' );
 check( 'once the list is built, rows read by other screens carry no tank', [] === array_filter( FisHotel_Ship_Day::rows_for_order( $GLOBALS['fh_orders'][703] ), function ( $r ) { return array_key_exists( 'tank', $r ); } ) );

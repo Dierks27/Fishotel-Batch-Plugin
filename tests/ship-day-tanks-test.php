@@ -375,7 +375,7 @@ check( 'a fish with no reservation: in the "Tank not known" block', [ '1 Sample 
 check( 'the combined box\'s fish: under its tank', [ '1 Sample Angel' ] === $block_of( $pick, 'Tank 211' ) );
 $GLOBALS['fh_tank_calls'] = [];
 check( 'once the pick list is built, the rows other screens read carry no tank (the Today page, the pickup list)', [] === array_filter( FisHotel_Ship_Day::rows_for_order( $GLOBALS['fh_orders'][502] ), function ( $r ) { return array_key_exists( 'tank', $r ); } ) );
-check( 'goods that are not fish (a sticker, a medicine): in the dry goods, last, never a tank, never "Tank not known"', [ '1 Sample Medicine', '1 FisHotel Sticker' ] === $block_of( $pick, 'Dry goods' ) && false !== strpos( $pick, 'FisHotel Sticker <span class="fh-sd-tag">(dry goods)</span>' ) && false === strpos( $pick, 'FisHotel Sticker <span class="fh-sd-tank' ) && false !== strpos( $pick, 'Sample Medicine <span class="fh-sd-tag">(dry goods)</span></td>' ), (string) substr_count( $pick, 'class="fh-sd-tank' ) );
+check( 'goods that are not fish (a sticker, a medicine): in the dry goods, last, never a tank, never "Tank not known"', [ '1 Sample Medicine', '1 FisHotel Sticker' ] === $block_of( $pick, 'Dry goods and other lines' ) && false !== strpos( $pick, 'FisHotel Sticker <span class="fh-sd-tag">(dry goods)</span>' ) && false === strpos( $pick, 'FisHotel Sticker <span class="fh-sd-tank' ) && false !== strpos( $pick, 'Sample Medicine <span class="fh-sd-tag">(dry goods)</span></td>' ), (string) substr_count( $pick, 'class="fh-sd-tank' ) );
 check( 'one building only: no building name', false === strpos( $pick, 'Building' ) );
 check( 'the same rows, in tank order (a line over two tanks once under each)', [ 'Sample Goby', 'Sample Tang - Medium', 'Sample Wrasse', 'Sample Goby', 'Sample Angel', 'Sample Blenny', 'Sample Medicine', 'FisHotel Sticker' ] === $names_of( $html ), json_encode( [ $names_of( $before_html ), $names_of( $html ) ] ) );
 check( 'the legend says what Tank means', false !== strpos( $pick, 'Tank: the tank the fish is reserved in' ) && false === strpos( $pick_of( $before_html ), 'Tank: the tank' ) );
@@ -435,7 +435,7 @@ foreach ( (array) ( $plan2['pages']['pick']['rows'] ?? [] ) as $row ) {
         $head2[] = $row['head'][0]['t'];
     }
 }
-check( 'two buildings in the PDF: each heading names the building with its tank', [ 'Building 1, Tank 121', 'Building 1, Tank 123', 'Building 2, Tank 204', 'Building 2, Tank 211', 'Tank not known', 'Dry goods' ] === $head2, json_encode( $head2 ) );
+check( 'two buildings in the PDF: each heading names the building with its tank', [ 'Building 1, Tank 121', 'Building 1, Tank 123', 'Building 2, Tank 204', 'Building 2, Tank 211', 'Tank not known', 'Dry goods and other lines' ] === $head2, json_encode( $head2 ) );
 $GLOBALS['fh_tank_build'] = 1;
 check( 'the PDF legend says where to fix "Tank not known"', false !== strpos( (string) ( $plan['pages']['pick']['legend'] ?? '' ), 'It is in a tank already' ) && false !== strpos( (string) ( $plan['pages']['pick']['legend'] ?? '' ), 'open Systems, To do tab' ) && false === strpos( (string) ( $plan['pages']['pick']['legend'] ?? '' ), 'Clean Room' ) );
 
