@@ -73,6 +73,8 @@ class FisHotel_Pickup {
     private static $theme_ready = null;
     /** @var FisHotel_Delivery_Rules|null */
     private static $rules = null;
+    /** @var FisHotel_Delivery_Rules|null the same pickup rules with the live-fish notice (10.41) */
+    private static $fish_rules = null;
     /** @var callable|null fn(): string — the delivery date inherited from an open order (the main class) */
     private static $inherited = null;
     /** @var array per-request memo */
@@ -140,8 +142,21 @@ class FisHotel_Pickup {
         return max( 1, (int) get_option( 'fishotel_shipping_min_advance', FisHotel_Delivery_Rules::DEFAULT_MIN_ADVANCE ) - 1 );
     }
 
-    /** The pickup rules: a second instance of the delivery rules class, kind = pickup, no daily cap. */
-    public static function rules( $fresh = false ) {
+    /**
+     * The pickup rules: a second instance of the delivery rules class, kind = pickup, no daily cap.
+     * $fish = true (10.41): the same list for a cart with a live fish, which also needs the
+     * 24 hours of notice before the pickup day (FisHotel_Delivery_Rules::FISH_NOTICE_HOURS;
+     * the pickup day is the day the fish leave the shop).
+     */
+    public static function rules( $fresh = false, $fish = false ) {
+        if ( $fish ) {
+            if ( $fresh || ! self::$fish_rules instanceof FisHotel_Delivery_Rules ) {
+                $s                       = self::rules( $fresh )->settings();
+                $s['fish_notice']        = true;
+                self::$fish_rules        = new FisHotel_Delivery_Rules( $s, self::rules()->timezone(), null );
+            }
+            return self::$fish_rules;
+        }
         if ( $fresh || ! self::$rules instanceof FisHotel_Delivery_Rules ) {
             $tz      = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'America/Chicago' );
             $blocked = class_exists( 'FisHotel_Holidays' )
@@ -159,8 +174,14 @@ class FisHotel_Pickup {
         return self::$rules;
     }
 
+    /** The pickup rules for what is in the cart now: with the fish notice when it holds a live fish. */
+    public static function cart_rules() {
+        return self::rules( false, FisHotel_Delivery_Rules::cart_holds_fish() );
+    }
+
     public static function flush() {
-        self::$rules = null;
+        self::$rules      = null;
+        self::$fish_rules = null;
         self::$memo  = [];
     }
 
@@ -175,7 +196,7 @@ class FisHotel_Pickup {
     /** The open pickup days: [ 'Y-m-d' => 'Friday, December 4, 2026' ]. */
     public static function available_dates() {
         $out = [];
-        foreach ( self::rules()->allowed_dates() as $row ) {
+        foreach ( self::cart_rules()->allowed_dates() as $row ) {
             $out[ $row['date'] ] = $row['long_label'];
         }
         return $out;
@@ -186,7 +207,7 @@ class FisHotel_Pickup {
         if ( '' === (string) $date ) {
             return 'Please select a pickup date.';
         }
-        $why = self::rules()->why_not( $date );
+        $why = self::cart_rules()->why_not( $date );
         return FisHotel_Delivery_Rules::CODE_OK === $why['code'] ? '' : 'The selected pickup date is not available. ' . $why['message'];
     }
 
@@ -428,7 +449,7 @@ class FisHotel_Pickup {
                 $f['inherited_date'] = '';
             }
         }
-        $f['open_days'] = null !== self::rules()->next_available();
+        $f['open_days'] = null !== self::cart_rules()->next_available();
         return $f;
     }
 
@@ -467,7 +488,7 @@ class FisHotel_Pickup {
                 'classic' => $classic,
                 'state'   => strtoupper( (string) ( $dest['country'] ?? '' ) . ':' . (string) ( $dest['state'] ?? '' ) ),
                 'host'    => $host ? (int) $host->get_id() : 0,
-                'days'    => $ask ? null !== self::rules()->next_available() : false,
+                'days'    => $ask ? null !== self::cart_rules()->next_available() : false,
                 'today'   => FisHotel_Delivery_Rules::clock_now()->format( 'Y-m-d' ),
             ] ) ), 0, 12 );
         }

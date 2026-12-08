@@ -25,6 +25,11 @@ if ( 'cli' !== PHP_SAPI ) {
     exit;
 }
 require __DIR__ . '/lib/pickup-stubs.php';
+// These cases are about this file's own rules, written for "now" = Tuesday 9 am with
+// Thursday on offer. The 24 hours of notice for live fish (10.41) has its own file,
+// tests/fish-notice-test.php; here it is set to 0 hours, so only the start of the
+// ship day closes a day (hooks stay for the whole file).
+add_filter( 'fishotel_fish_notice_hours', function () { return 0; } );
 $root = dirname( __DIR__ );
 fh_t_load( [ 'class-us-dates.php', 'class-delivery-rules.php', 'class-order-meta.php', 'class-holidays.php', 'class-pickup.php', 'class-woocommerce.php' ] );
 if ( file_exists( $root . '/includes/class-pay-day.php' ) ) {
@@ -68,6 +73,7 @@ const SENTENCE_PASSED = 'The delivery day on this order, Tuesday, November 24, 2
 function pay_page_world( array $options = [], $user = 0 ) {
     fh_t_world( [ 'options' => $options + [ 'fishotel_pickup_enabled' => '0' ] ] );
     $GLOBALS['fh_t']['hooks']    = [];
+    add_filter( 'fishotel_fish_notice_hours', function () { return 0; } ); // see the top of this file
     $GLOBALS['fh_t']['user']     = (int) $user;
     FisHotel_Fulfillment::$day   = '';
     FisHotel_Fulfillment::$asked = [];
