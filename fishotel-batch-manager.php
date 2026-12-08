@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.41 - Ready for the FisHotel Tools "One FisHotel menu": the Delivery page's Holidays and Blocked Dates blocks get their own link ids (fishotel-holidays, fishotel-blocked-dates) so "Where is it?" opens them exactly; the Arcade page asks for manage_options like every other Group Orders page, so a Shop Manager no longer sees a Group Orders menu holding only Arcade; on the printed pick list (page and paperwork PDF) the tank always stands on its own line under the fish and its bag, "Building 300, Tank 321" kept together, two tanks separated by " · " and wrapping only between tanks, "Tank not known" on that line too; the pick list's legend names the tanks page Systems (FisHotel Tools 0.46.30); no "release" left in what the plugin shows people (the draft's Pass button, the Last Call Rounds help)
+ * Description:       v10.41 - Pick list: the tank on its own line under each fish; the legend names the tanks page Systems. Ready for the One FisHotel menu (Holidays and Blocked Dates link ids; Arcade for admins only). Plain words: the draft's Pass button, the Last Call Rounds help
  * Version:           10.41
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager

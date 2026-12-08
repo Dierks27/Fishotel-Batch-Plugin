@@ -48,6 +48,12 @@ foreach ( $files as $file ) {
 }
 check( 'no "release" / "released" left in shown text (' . count( $files ) . ' files)', [] === $found, implode( "\n", $found ) );
 
+echo "The plugin's Description, shown on the Plugins screen (the scan above skips it as a comment line)\n";
+$desc = preg_match( '/^\s*\*\s*Description:\s*(.*)$/m', (string) file_get_contents( $root . '/fishotel-batch-manager.php' ), $m ) ? trim( $m[1] ) : '';
+check( 'the Description line is there', '' !== $desc );
+check( 'no "release" / "released" in the Description', ! preg_match( '/releas/i', $desc ), $desc );
+check( 'the Description is a brief changelog entry (300 characters or fewer)', strlen( $desc ) <= 300, strlen( $desc ) . ' characters' );
+
 echo "The three places that used the word\n";
 $admin = (string) file_get_contents( $root . '/includes/class-admin.php' );
 $short = (string) file_get_contents( $root . '/includes/class-shortcodes.php' );
