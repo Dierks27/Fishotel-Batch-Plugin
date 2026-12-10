@@ -34,7 +34,9 @@
  * ships": the theme's all_lines_shipped_or_na() counts an 'na' line as done when
  * deciding whether an order auto-completes, so there is nothing to pack and the
  * line is skipped too. 'backordered' lines are listed and flagged (BACKORDERED).
- * Fully refunded lines (quantity minus |qty refunded| <= 0) are skipped.
+ * Fully refunded lines (quantity minus |qty refunded| <= 0) are skipped, and so
+ * is a dry-goods line the theme (1.36.0) says has nothing to put in a box — a
+ * gift card or another item that is not shipped (fishotel_line_ships_in_box()).
  *
  * INVOICE LINES. An "Invoice" product (category slug 'invoices', or a name with
  * the word Invoice) is a customer's custom bill: its fish are listed in its
@@ -1573,6 +1575,14 @@ class FisHotel_Ship_Day {
 
             if ( self::CLASS_CREDIT === $class ) {
                 continue; // an invoice credit is money, not a fish
+            }
+
+            // A gift card or another item that is not shipped (a Virtual product,
+            // a line staff marked N/A) has nothing to pack: the theme's one rule
+            // (1.36.0, fishotel_line_ships_in_box()) says so. Asked for dry-goods
+            // lines only, so a fish or an invoice is never dropped by it.
+            if ( self::CLASS_DRY === $class && function_exists( 'fishotel_line_ships_in_box' ) && ! fishotel_line_ships_in_box( $item ) ) {
+                continue;
             }
 
             // Lines drop-shipped by EverythingAquatic (theme medication store) are
