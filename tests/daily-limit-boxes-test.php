@@ -10,7 +10,9 @@
  * (pending) order, one that has left (completed), a local pickup (it carries
  * no delivery day), an order inside a combined box (the box counts once),
  * and an order that joined the customer's box but is not combined with it
- * yet (_fishotel_piggyback_of): it goes in a box that is already counted.
+ * yet (_fishotel_piggyback_of): it goes in a box that is already counted —
+ * unless the theme then did not put it in that box (_fishotel_not_boxed_noted),
+ * or the order it joined is itself marked as joining another: then it is a box.
  *
  * A NEW order (a new box) is not offered a day that already holds its limit
  * of boxes; an order that JOINS a box adds none and keeps its day.
@@ -105,6 +107,30 @@ world5();
 box( 504, $D, 'completed' );
 box( 505, $D, 'processing', [ '_fishotel_piggyback_of' => '504' ] );
 same( 'an order whose box has already left: counted', 1, booked( $D ) );
+
+world5();
+box( 511, $D );
+box( 512, $D, 'processing', [ '_fishotel_piggyback_of' => '511', '_fishotel_not_boxed_noted' => '1' ] );
+same( 'an order marked as joining a box but then not put in it (staff were told) ships in a box of its own: counted', 2, booked( $D ) );
+world5();
+for ( $i = 1; $i <= 4; $i++ ) {
+    box( 520 + $i, $D );
+}
+box( 525, $D, 'on-hold', [ '_fishotel_piggyback_of' => '521', '_fishotel_not_boxed_noted' => '1' ] );
+fishotel_delivery_rules( true );
+check( '… four boxes and one such order fill a day with a limit of 5', ! offered( $D ) );
+world5();
+box( 531, $D, 'processing', [ '_fishotel_piggyback_of' => '531' ] );
+same( 'an order marked as joining itself is still one box', 1, booked( $D ) );
+world5();
+box( 541, $D, 'processing', [ '_fishotel_piggyback_of' => '542' ] );
+box( 542, $D, 'processing', [ '_fishotel_piggyback_of' => '541' ] );
+same( 'two orders each marked as joining the other: at least one box', true, booked( $D ) >= 1 );
+world5();
+box( 551, $D, 'processing', [ '_fishotel_fulfilled_by_order' => '559' ] );
+box( 559, '2026-12-09', 'fulfillment' );
+box( 552, $D, 'on-hold', [ '_fishotel_piggyback_of' => '551' ] );
+same( 'an order joining through an order whose combined box ships on ANOTHER day: a box of its own on its day', 1, booked( $D ) );
 
 section( 'The checkout, limit 5' );
 world5();

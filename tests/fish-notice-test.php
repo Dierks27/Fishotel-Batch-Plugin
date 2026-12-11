@@ -155,6 +155,28 @@ check( '… which still never lets an order ship the day it is placed', ! open_f
 remove_filter( 'fishotel_fish_notice_hours', $f_neg );
 same( 'every filter taken off again: 0 hours, 00:00', [ 0, '00:00' ], [ FisHotel_Delivery_Rules::fish_notice_hours(), FisHotel_Delivery_Rules::fish_notice_ship_day_time() ] );
 
+section( 'The filters only make the rule stricter, never looser' );
+$f_t9 = function () { return '09:00'; };
+add_filter( 'fishotel_fish_notice_ship_day_time', $f_t9 );
+check( '0 hours before 09:00: a fish order placed Tue Dec 8 08:00 still may NOT ship Tue Dec 8', ! open_fish( $TUE, at( '2026-12-08 08:00' ) ) );
+check( '… and placed Mon Dec 7 23:59 may', open_fish( $TUE, at( '2026-12-07 23:59' ) ) );
+$f_2 = function () { return 2; };
+add_filter( 'fishotel_fish_notice_hours', $f_2 );
+check( '2 hours before 09:00 (07:00 on the ship day): placed Tue Dec 8 06:00 still may NOT ship Tue Dec 8', ! open_fish( $TUE, at( '2026-12-08 06:00' ) ) );
+fh_t_world( [ 'now' => '2026-12-08 12:00:00', 'options' => [ 'fishotel_shipping_min_advance' => 1, 'fishotel_pickup_enabled' => '0' ] ] );
+add_filter( 'fishotel_fish_notice_ship_day_time', $f_t9 );
+add_filter( 'fishotel_fish_notice_hours', $f_2 );
+$msg = (string) ( fishotel_delivery_rules( true )->why_not( '2026-12-09' )['message'] ?? '' );
+check( '… the sentence then states the plain rule, never a notice that is not the one used', false !== strpos( $msg, 'cannot ship on the day it is placed' ) );
+remove_filter( 'fishotel_fish_notice_hours', $f_2 );
+$f_0 = function () { return 0; };
+add_filter( 'fishotel_fish_notice_hours', $f_0 );
+$msg = (string) ( fishotel_delivery_rules( true )->why_not( '2026-12-09' )['message'] ?? '' );
+check( '0 hours before 09:00: never "0 hours of notice"', false === strpos( $msg, '0 hours' ) && false !== strpos( $msg, 'cannot ship on the day it is placed' ) );
+remove_filter( 'fishotel_fish_notice_hours', $f_0 );
+remove_filter( 'fishotel_fish_notice_ship_day_time', $f_t9 );
+fh_t_world();
+
 } // end of the rule's own cases
 
 /* ── The ordinary list of delivery days (a brand-new order with fish) ── */

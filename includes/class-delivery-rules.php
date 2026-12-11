@@ -129,6 +129,8 @@ class FisHotel_Delivery_Rules {
     const META_FULFILLED_BY  = '_fishotel_fulfilled_by_order';
     /** The theme marks an order that joined a customer's open order or box with that order's id. */
     const META_RIDES_WITH    = '_fishotel_piggyback_of';
+    /** Set by the theme when an order marked as joining a box was then NOT put in it: it ships in a box of its own. */
+    const META_NOT_BOXED     = '_fishotel_not_boxed_noted';
 
     const CODE_OK          = 'ok';
     const CODE_INVALID     = 'invalid';
@@ -658,7 +660,8 @@ class FisHotel_Delivery_Rules {
     /** The sentence for a day refused by the rule above: plain words for the default, the hours when a filter set some. */
     public static function fish_notice_sentence( $pickup, $earliest_label ) {
         $hours = self::fish_notice_hours();
-        if ( 0 === $hours && '00:00' === self::fish_notice_ship_day_time() ) {
+        list( $hh, $mm ) = array_map( 'intval', explode( ':', self::fish_notice_ship_day_time() ) );
+        if ( 60 * $hours <= 60 * $hh + $mm ) { // the notice ends on the ship day itself: the plain rule is the one used
             return sprintf(
                 $pickup
                     ? 'A pickup with live fish cannot be on the day the order is placed — the earliest pickup day you can choose is %s.'
@@ -699,7 +702,9 @@ class FisHotel_Delivery_Rules {
         }
         list( $hh, $mm ) = array_map( 'intval', explode( ':', self::fish_notice_ship_day_time() ) );
         $from = $start->setTime( $hh, $mm, 0 );
-        return ( new DateTimeImmutable( '@' . ( $from->getTimestamp() - 3600 * self::fish_notice_hours() - 1 ) ) )->setTimezone( $tz );
+        // A filter may only make it stricter: never later than the start of the ship day.
+        $ts = min( $from->getTimestamp() - 3600 * self::fish_notice_hours(), $start->getTimestamp() ) - 1;
+        return ( new DateTimeImmutable( '@' . $ts ) )->setTimezone( $tz );
     }
 
     /**
@@ -980,14 +985,15 @@ class FisHotel_Delivery_Rules {
                     $date,
                     trim( (string) $order->get_meta( self::META_FULFILLED_BY ) ),
                     (int) $order->get_meta( self::META_RIDES_WITH ),
+                    '1' === (string) $order->get_meta( self::META_NOT_BOXED ),
                 ];
             }
             foreach ( $open as $id => $row ) {
-                list( $date, $in_box, $rides_with ) = $row;
+                list( $date, $in_box, $rides_with, $not_boxed ) = $row;
                 if ( '' !== $in_box ) {
                     continue; // combined into a fulfillment — the fulfillment wrapper is counted instead
                 }
-                if ( $rides_with > 0 && $rides_with !== $id && self::joins_counted_box( $rides_with, $date, $open ) ) {
+                if ( $rides_with > 0 && $rides_with !== $id && ! $not_boxed && self::joins_counted_box( $rides_with, $date, $open ) ) {
                     continue; // joined a box that is counted already: no box of its own
                 }
                 $map[ $date ] = ( $map[ $date ] ?? 0 ) + 1;
@@ -1003,15 +1009,18 @@ class FisHotel_Delivery_Rules {
      * counted on $date: the host itself, open with that day, or the combined box the host
      * is in (a source in a box keeps no day of its own; the box carries it). Then the order
      * that joined it goes in that box and adds none. A host that has left, is not open or
-     * ships on another day leaves the order a box of its own.
+     * ships on another day leaves the order a box of its own, and so does a host that is
+     * itself marked as joining another order. An order the theme then did not put in the
+     * box (_fishotel_not_boxed_noted = '1': staff were told it ships on its own) is never
+     * skipped by the caller.
      *
-     * @param array<int,array{0:string,1:string,2:int}> $open the open orders with a day, by id
+     * @param array<int,array{0:string,1:string,2:int,3:bool}> $open the open orders with a day, by id
      */
     private static function joins_counted_box( $host_id, $date, array $open ) {
         if ( isset( $open[ $host_id ] ) ) {
-            list( $host_date, $host_box ) = $open[ $host_id ];
+            list( $host_date, $host_box, $host_rides ) = $open[ $host_id ];
             if ( '' === $host_box ) {
-                return $host_date === $date;
+                return $host_date === $date && $host_rides <= 0; // a host that is itself marked as joining another is not relied on
             }
             $box_id = (int) $host_box;
         } else {
