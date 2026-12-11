@@ -1283,6 +1283,31 @@ class FisHotel_Ship_Day {
     }
 
     /**
+     * Whether the theme copies this order line into a combined (fulfillment)
+     * order (10.42): it goes in the box by item_ships_in_box() AND by the
+     * theme's own rule, fishotel_line_ships_in_box() (1.36.0), which the
+     * theme asks for every line it copies — a line staff marked N/A, of any
+     * kind, is not copied. Without the theme's rule (or when it fails) only
+     * item_ships_in_box() decides. The paperwork uses it to accept a line
+     * missing from the copy and to name such a line under the totals.
+     *
+     * @param object $item The order line.
+     */
+    public static function item_copied_into_box( $item ) {
+        if ( ! self::item_ships_in_box( $item ) ) {
+            return false;
+        }
+        if ( ! is_object( $item ) || ! function_exists( 'fishotel_line_ships_in_box' ) ) {
+            return true;
+        }
+        try {
+            return (bool) fishotel_line_ships_in_box( $item );
+        } catch ( \Throwable $e ) {
+            return true;
+        }
+    }
+
+    /**
      * What is left of one order's lines for the box (10.42, the paperwork's
      * "nothing to pack" test). Each still-to-ship line_item is counted once,
      * read exactly as rows_for_order() reads it — shipped, never-ships ('na')

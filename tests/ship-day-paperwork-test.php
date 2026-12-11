@@ -1147,7 +1147,13 @@ $GLOBALS['fh_p_not_shipped'] = [ 16 => true ];
 if ( ! function_exists( 'fishotel_line_ships_in_box' ) ) {
     /** Stand-in for the theme's rule: product 16 (a Virtual item that is not a gift card) never goes in a box. */
     function fishotel_line_ships_in_box( $item ) {
+        if ( 'na' === (string) $item->get_meta( '_fishotel_line_status' ) ) {
+            return false; // as the theme's rule: a line staff marked N/A never goes in a box, whatever it is
+        }
         $p = $item->get_product();
+        if ( is_object( $p ) && ! empty( $GLOBALS['fh_p_throw'][ (int) $p->get_id() ] ) ) {
+            throw new RuntimeException( 'the theme rule failed' );
+        }
         return ! ( is_object( $p ) && ! empty( $GLOBALS['fh_p_not_shipped'][ (int) $p->get_id() ] ) );
     }
 }
@@ -1166,6 +1172,27 @@ $GLOBALS['fh_p_not_shipped'] = [ 10 => true ];
 check( 'a fish is never dropped by the theme\'s rule (dry goods only)', in_array( 'Yellow Tang', array_column( FisHotel_Ship_Day::rows_for_order( $virtual ), 'name' ), true ) && 3 === FisHotel_Ship_Day::pack_counts( $virtual )['pack'] );
 $GLOBALS['fh_p_not_shipped'] = [];
 check( 'a gift card is left off whatever the theme says', 0 === FisHotel_Ship_Day::pack_counts( new FH_P_Order( 503, 'processing', $thu, [ 1 => new FH_P_Item( 1, 'Gift Card', 1, $card ) ] ) )['pack'] );
+
+// The theme 1.36.0 copies into a combined order only the lines its own rule says go in a box, so a
+// fish line staff marked N/A is not copied either. The combined invoice still stands for the box.
+$GLOBALS['fh_orders'][451] = fh_src( 451, 450, [ 1 => $fish( 1 ) ] );
+$GLOBALS['fh_orders'][452] = fh_src( 452, 450, [ 1 => $fish( 1, 'Firefish' ), 2 => $fish( 2, 'Bicolor Blenny', 1, [ '_fishotel_line_status' => 'na' ] ) ] );
+foreach ( [ 451, 452 ] as $sid ) {
+    $GLOBALS['fh_orders'][ $sid ]->extra = [ 'get_billing_email' => 'same.buyer@example.test', 'get_customer_id' => 7, 'get_shipping_address_1' => '5 Example Lane' ];
+}
+$GLOBALS['fh_orders'][450] = fh_box( 450, [ 451, 452 ], $thu, [ '452:2' ] );
+$box450  = $GLOBALS['fh_orders'][450];
+$p450    = $C::box_invoice_problem( $box450, [ $GLOBALS['fh_orders'][451], $GLOBALS['fh_orders'][452] ] );
+check( 'a box whose combined order has no copy of a fish line marked N/A (the theme leaves it out by its own rule): the combined invoice still stands for the box', '' === $p450['reason'], json_encode( $p450 ) );
+$left450 = $C::packing_copy_items( $copy_items( $box450 ), $box450, 'invoice' );
+$note450 = fh_capture( function () use ( $C, $box450 ) { $C::packing_copy_note( 'invoice', $box450 ); } );
+check( '... and the N/A line the totals still include is named under them', 2 === count( $left450 ) && false !== strpos( $note450, 'Not in this box, so not listed above: Bicolor Blenny × 1' ), json_encode( array_keys( $left450 ) ) . $note450 );
+$GLOBALS['fh_orders'][453] = fh_box( 453, [ 451, 452 ], $thu, [ '452:1' ] );
+check( '... while a missing fish that does go in the box is still a mismatch', 'lines' === $C::box_invoice_problem( $GLOBALS['fh_orders'][453], [ $GLOBALS['fh_orders'][451], $GLOBALS['fh_orders'][452] ] )['reason'] );
+unset( $GLOBALS['fh_orders'][450], $GLOBALS['fh_orders'][451], $GLOBALS['fh_orders'][452], $GLOBALS['fh_orders'][453] );
+$GLOBALS['fh_p_throw'] = [ 16 => true ];
+check( 'when the theme\'s rule fails, a dry good goes in the box as before: on the pick list, something to pack, expected on the combined order', in_array( 'Video consult', array_column( FisHotel_Ship_Day::rows_for_order( $only_v ), 'name' ), true ) && 1 === FisHotel_Ship_Day::pack_counts( $only_v )['pack'] && FisHotel_Ship_Day::item_copied_into_box( $only_v->items[1] ) );
+$GLOBALS['fh_p_throw'] = [];
 $_GET = [];
 
 $main = (string) file_get_contents( dirname( __DIR__ ) . '/fishotel-batch-manager.php' );

@@ -579,8 +579,8 @@ class FisHotel_Ship_Day_Paperwork {
                     continue;
                 }
                 $lid = method_exists( $item, 'get_id' ) ? (int) $item->get_id() : (int) $item_id;
-                if ( ! isset( $copy[ $sid ][ $lid ] ) && ! FisHotel_Ship_Day::item_ships_in_box( $item ) ) {
-                    continue; // a gift card / item not shipped: the theme (1.36.0) no longer copies it into the box
+                if ( ! isset( $copy[ $sid ][ $lid ] ) && ! FisHotel_Ship_Day::item_copied_into_box( $item ) ) {
+                    continue; // a gift card / item not shipped / an N/A line: the theme (1.36.0) no longer copies it into the box
                 }
                 $own[ $sid ][ $lid ] = method_exists( $item, 'get_quantity' ) ? (int) $item->get_quantity() : 1;
             }
@@ -802,7 +802,7 @@ class FisHotel_Ship_Day_Paperwork {
             foreach ( $in_box['orders'] as $o ) {
                 foreach ( (array) $o->get_items( 'line_item' ) as $iid => $li ) {
                     $lid = is_object( $li ) && method_exists( $li, 'get_id' ) ? (int) $li->get_id() : (int) $iid;
-                    if ( ! is_object( $li ) || isset( $copied[ (int) $o->get_id() . ':' . $lid ] ) || FisHotel_Ship_Day::item_ships_in_box( $li ) ) {
+                    if ( ! is_object( $li ) || isset( $copied[ (int) $o->get_id() . ':' . $lid ] ) || FisHotel_Ship_Day::item_copied_into_box( $li ) ) {
                         continue;
                     }
                     $off[] = [
