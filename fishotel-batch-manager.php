@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.41 - Fish orders need 24 hours of notice before their box ships. Pick list in tank order, as Pull today, without gift cards or other items that are not shipped. Ready for the One FisHotel menu (Holidays and Blocked Dates ids; Arcade for admins only). Plain words: the draft's Pass button
+ * Description:       v10.41 - A fish order cannot ship the day it is placed; daily limit counts boxes. Pick list in tank order, as Pull today, without gift cards or items that are not shipped. Ready for the One FisHotel menu (Holidays and Blocked Dates ids; Arcade for admins only). Plain words: the draft's Pass button
  * Version:           10.41
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager

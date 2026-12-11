@@ -24,7 +24,7 @@
  *   address (theme 1.34.1), and the  FisHotel_Fulfillment::day_for_next_order()),
  *   shop's notice still allows       because it is packed with them once paid.
  *   their day                        A day the delivery rules would not offer
- *                                    today (their box leaves today or tomorrow)
+ *                                    today (their box leaves today)
  *                                    is never promised: the customer picks.
  *
  * Left alone: an order with no saved delivery day (dry goods), a group-order
@@ -155,7 +155,7 @@ class FisHotel_Pay_Day {
      * share, and that box keeps this day. '' when the theme has no such
      * answer, combining is switched off, there is no such order, or the
      * delivery rules would not offer that day today (it has passed, it is
-     * inside the notice — the box leaves today or tomorrow —, blocked, or a
+     * inside the notice — the box leaves today —, blocked, or a
      * closed weekday): a day the shop cannot keep is never promised. A day
      * that is only fully booked is taken: the order goes in a box that is
      * already counted. Only ever asked for the logged-in customer's own order.

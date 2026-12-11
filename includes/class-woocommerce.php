@@ -439,7 +439,7 @@ trait FisHotel_WooCommerce {
 
     private function fishotel_cart_contains_fish() {
         // One answer for "does this cart hold a live fish" (10.41): the same
-        // categories decide the delivery-day field and the 24-hour notice.
+        // categories decide the delivery-day field and the fish rule (never the same day).
         return FisHotel_Delivery_Rules::cart_holds_fish();
     }
 
@@ -1067,7 +1067,7 @@ trait FisHotel_WooCommerce {
                 FisHotel_Order_Meta::update( $order, '_fishotel_shipping_date', $date ); // one save
                 $rules = fishotel_delivery_rules();
                 if ( ! FisHotel_Delivery_Rules::order_holds_fish( $order ) ) {
-                    $rules = $rules->without_fish_notice(); // the 24 hours are for live fish only
+                    $rules = $rules->without_fish_notice(); // the fish sentence is for live fish only
                 }
                 $why = $rules->why_not( $date, null, false );
                 if ( FisHotel_Delivery_Rules::CODE_OK !== $why['code'] ) {
