@@ -229,6 +229,17 @@ async function main() {
     check('only printed invoices count as included', JSON.stringify(out.included) === JSON.stringify([101, 102, 104]), JSON.stringify(out.included));
     check('one that cannot be made: a plain warning, the files still made', out.warnings.some(function (w) { return w === 'Order #203: its own invoice (for the customer’s account) could not be made — open the order and use the invoice button once.'; }) && out.brother !== null, JSON.stringify(out.warnings));
 
+    section('an order of only gift cards (10.42): no box, its own invoice only MADE from the plan\'s own list');
+    var outBase = await paper.makeFiles(basePlan(), io, L);
+    var bBase = await L.PDFDocument.load(outBase.brother);
+    var pg = basePlan();
+    pg.make = [{ order_id: 395, number: '395', url: 'inv/made-only-395' }];
+    fetched.length = 0;
+    out = await paper.makeFiles(pg, io, L);
+    b = await L.PDFDocument.load(out.brother);
+    check('the files are the same as without it (nothing added)', b.getPageCount() === bBase.getPageCount() && JSON.stringify(out.included) === JSON.stringify(outBase.included), JSON.stringify([out.included, outBase.included]));
+    check('its invoice is fetched once', fetched.filter(function (u) { return u === 'inv/made-only-395'; }).length === 1, JSON.stringify(fetched));
+
     section('missing settings files and the invoice plugin absent');
     var p3 = basePlan();
     p3.acclimation = null;

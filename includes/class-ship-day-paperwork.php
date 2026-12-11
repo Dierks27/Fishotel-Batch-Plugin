@@ -347,7 +347,7 @@ class FisHotel_Ship_Day_Paperwork {
             return $label . ': held for weather (HOLD) — no paperwork for this box.';
         }
         if ( 'nothing_to_ship' === $state ) {
-            return $label . ': nothing left to box (every line already shipped, drop-shipped by EverythingAquatic or refunded) — no paperwork for this box.';
+            return $label . ': nothing left to box (every line already shipped, drop-shipped by EverythingAquatic, refunded, or not shipped) — no paperwork for this box.';
         }
         if ( 'no_live_source' === $state ) {
             return $label . ': every source order is cancelled, refunded or failed — nothing ships, so no paperwork for this box.';
@@ -758,19 +758,19 @@ class FisHotel_Ship_Day_Paperwork {
             $product = is_object( $product ) ? $product : null;
             $why     = '';
             if ( null !== $item ) {
-                if ( FisHotel_Ship_Day::is_gift_card_product( $product ) ) {
+                $name  = method_exists( $item, 'get_name' ) ? (string) $item->get_name() : '';
+                $meta  = [];
+                foreach ( [ FisHotel_Ship_Day::META_INV_CREDIT, FisHotel_Ship_Day::META_INV_FISH, FisHotel_Ship_Day::META_INV_TITLE, FisHotel_Ship_Day::META_INV_PRODUCT_ID, FisHotel_Ship_Day::META_FISH_ID ] as $k ) {
+                    $v          = method_exists( $item, 'get_meta' ) ? $item->get_meta( $k ) : '';
+                    $meta[ $k ] = is_scalar( $v ) ? $v : '';
+                }
+                $class = FisHotel_Ship_Day::row_kind_for_item( $meta, FisHotel_Ship_Day::product_category_slugs( $product ), $name, null !== $product )['class'];
+                // The pick list's own rule (FisHotel_Ship_Day::line_ships_in_box()):
+                // a gift card, or a dry good the theme says is not shipped.
+                if ( ! FisHotel_Ship_Day::line_ships_in_box( $item, $product, $class ) ) {
                     $why = 'gift_card';
-                } else {
-                    $name  = method_exists( $item, 'get_name' ) ? (string) $item->get_name() : '';
-                    $meta  = [];
-                    foreach ( [ FisHotel_Ship_Day::META_INV_CREDIT, FisHotel_Ship_Day::META_INV_FISH, FisHotel_Ship_Day::META_INV_TITLE, FisHotel_Ship_Day::META_INV_PRODUCT_ID, FisHotel_Ship_Day::META_FISH_ID ] as $k ) {
-                        $v          = method_exists( $item, 'get_meta' ) ? $item->get_meta( $k ) : '';
-                        $meta[ $k ] = is_scalar( $v ) ? $v : '';
-                    }
-                    $class = FisHotel_Ship_Day::row_kind_for_item( $meta, FisHotel_Ship_Day::product_category_slugs( $product ), $name, null !== $product )['class'];
-                    if ( FisHotel_Ship_Day::is_ea_line( $item, $product, $class ) ) {
-                        $why = 'ea';
-                    }
+                } elseif ( FisHotel_Ship_Day::is_ea_line( $item, $product, $class ) ) {
+                    $why = 'ea';
                 }
             }
             if ( '' === $why ) {
@@ -995,10 +995,11 @@ class FisHotel_Ship_Day_Paperwork {
             $warnings[] = 'Only the first ' . (int) FisHotel_Ship_Day::LIMIT . ' orders of this delivery date are included — the pick list stops there too.';
         }
 
-        $dests  = [];
-        $boxes  = [];
-        $sheets = [];
-        $built  = [];
+        $dests     = [];
+        $boxes     = [];
+        $sheets    = [];
+        $built     = [];
+        $make_only = [];
         FisHotel_Ship_Day::tanks_begin( $loaded['orders'] ); // the tank beside each fish, as on the printed pick list
         try {
             foreach ( $loaded['orders'] as $order ) {
@@ -1016,7 +1017,31 @@ class FisHotel_Ship_Day_Paperwork {
             // but no invoice (it would be numbered for good), labels or sheet.
             $skip = 'no_live_source' === $in_box['state'] ? 'no_live_source' : self::box_skip( $status, $dest );
             if ( '' !== $skip ) {
-                $warnings[] = self::box_warning( $skip, $dest['label'], $status );
+                // Only gift cards or other items that are not shipped (the pick
+                // list's own rule leaves them off): no box goes out, so no
+                // invoice printed, no labels, no sheet — but each such order's
+                // own invoice is still MADE, so the customer keeps the Invoice
+                // button in My Account and the Today page counts it.
+                $made_only = [];
+                if ( 'nothing_to_ship' === $skip && $wpo ) {
+                    foreach ( $in_box['orders'] as $o ) {
+                        $counts = FisHotel_Ship_Day::pack_counts( $o );
+                        if ( 0 === $counts['pack'] && $counts['gift_card'] > 0 ) {
+                            $url = self::invoice_url( $o );
+                            if ( '' !== $url ) {
+                                $made_only[] = [ 'order_id' => (int) $o->get_id(), 'number' => (string) $o->get_order_number(), 'url' => $url ];
+                            }
+                        }
+                    }
+                }
+                if ( $made_only ) {
+                    $warnings[] = 'No invoice printed for ' . $dest['label'] . ': nothing to pack — only gift cards or other items that are not shipped, so no box goes out and it has no paperwork. Its own invoice is still made, for the customer\'s account.';
+                    foreach ( $made_only as $m ) {
+                        $make_only[] = $m;
+                    }
+                } else {
+                    $warnings[] = self::box_warning( $skip, $dest['label'], $status );
+                }
                 continue;
             }
             $note = self::box_warning( $in_box['state'], $dest['label'] );
@@ -1085,6 +1110,7 @@ class FisHotel_Ship_Day_Paperwork {
             'acclimation'    => $acclimation,
             'labels'         => $labels,
             'boxes'          => $boxes,
+            'make'           => $make_only,
             'sheets'         => (object) $sheet_map,
             'pages'          => $dests ? FisHotel_Ship_Day::print_pages( $ymd, $dests, FisHotel_Ship_Day::totals( $dests ) ) : null,
             'warnings'       => $warnings,

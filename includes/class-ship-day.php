@@ -34,7 +34,10 @@
  * ships": the theme's all_lines_shipped_or_na() counts an 'na' line as done when
  * deciding whether an order auto-completes, so there is nothing to pack and the
  * line is skipped too. 'backordered' lines are listed and flagged (BACKORDERED).
- * Fully refunded lines (quantity minus |qty refunded| <= 0) are skipped.
+ * Fully refunded lines (quantity minus |qty refunded| <= 0) are skipped, and so
+ * is a line with nothing to put in a box — a gift card, or a dry good the theme
+ * (1.36.0, fishotel_line_ships_in_box()) says is not shipped: line_ships_in_box(),
+ * the same rule the day's paperwork uses.
  *
  * INVOICE LINES. An "Invoice" product (category slug 'invoices', or a name with
  * the word Invoice) is a customer's custom bill: its fish are listed in its
@@ -1233,16 +1236,46 @@ class FisHotel_Ship_Day {
     }
 
     /**
+     * Whether a line goes in the box — the ONE rule the pick list
+     * (rows_for_order()), "nothing to pack" (pack_counts()) and the printed
+     * copy (FisHotel_Ship_Day_Paperwork::packing_copy_items()) all use, so
+     * they always agree (10.42). A gift card never does
+     * (is_gift_card_product(), with or without the theme). Any other line
+     * that is not a dry good (a fish, an invoice, a credit) always does here:
+     * those have their own handling. A dry good asks the theme's rule
+     * (1.36.0, fishotel_line_ships_in_box(): a Virtual product, a line staff
+     * marked N/A) when the theme has it; without it, or when it fails, the
+     * line goes in the box, as before.
+     *
+     * @param object      $item    The order line.
+     * @param object|null $product Its product (null when none).
+     * @param string      $class   row_kind_for_item()'s class.
+     */
+    public static function line_ships_in_box( $item, $product, $class ) {
+        if ( self::is_gift_card_product( $product ) ) {
+            return false;
+        }
+        if ( self::CLASS_DRY !== $class || ! function_exists( 'fishotel_line_ships_in_box' ) ) {
+            return true;
+        }
+        try {
+            return (bool) fishotel_line_ships_in_box( $item );
+        } catch ( \Throwable $e ) {
+            return true;
+        }
+    }
+
+    /**
      * What is left of one order's lines for the box (10.42, the paperwork's
      * "nothing to pack" test). Each still-to-ship line_item is counted once,
      * read exactly as rows_for_order() reads it — shipped, never-ships ('na')
      * and fully refunded lines and invoice credits count nowhere; an
      * "Invoice" line whose fish are itemised on the order is counted by its
-     * fish lines only — and then sorted: 'gift_card' (is_gift_card_product()),
-     * 'ea' (is_ea_line(), "(EA SHIPS)" on the pick list) or 'pack' (a fish,
-     * an invoice's fish or a dry good: something that goes in the box).
-     * Reads only. The pick list itself is unchanged: a gift card is still
-     * listed there as a dry-goods line.
+     * fish lines only — and then sorted: 'gift_card' (a gift card or another
+     * item that is not shipped: line_ships_in_box() says no — the same lines
+     * the pick list leaves off), 'ea' (is_ea_line(), "(EA SHIPS)" on the pick
+     * list) or 'pack' (a fish, an invoice's fish or a dry good: something
+     * that goes in the box). Reads only.
      *
      * @return array{pack:int,gift_card:int,ea:int}
      */
@@ -1291,7 +1324,7 @@ class FisHotel_Ship_Day {
                     continue; // its fish are counted as their own lines
                 }
             }
-            if ( self::is_gift_card_product( $product ) ) {
+            if ( ! self::line_ships_in_box( $item, $product, $class ) ) {
                 $out['gift_card']++;
             } elseif ( self::is_ea_line( $item, $product, $class ) ) {
                 $out['ea']++;
@@ -1686,6 +1719,15 @@ class FisHotel_Ship_Day {
 
             if ( self::CLASS_CREDIT === $class ) {
                 continue; // an invoice credit is money, not a fish
+            }
+
+            // A gift card or another item that is not shipped (a Virtual product,
+            // a line staff marked N/A) has nothing to pack: line_ships_in_box(),
+            // the one rule the paperwork uses too (the theme's 1.36.0
+            // fishotel_line_ships_in_box() for dry goods). A fish or an invoice is
+            // never dropped by it.
+            if ( ! self::line_ships_in_box( $item, $product, $class ) ) {
+                continue;
             }
 
             // Lines drop-shipped by EverythingAquatic (theme medication store) are

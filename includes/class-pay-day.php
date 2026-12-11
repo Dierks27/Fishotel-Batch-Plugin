@@ -337,7 +337,9 @@ class FisHotel_Pay_Day {
         if ( self::PASSED === $state['ask'] ) {
             $was = 'The date saved before, ' . FisHotel_US_Dates::show( $old ) . ', had passed.';
         } elseif ( self::GONE === $state['ask'] ) {
-            $was = 'The date saved before, ' . FisHotel_US_Dates::show( $old ) . ', was no longer a day we deliver on.';
+            $why = function_exists( 'fishotel_delivery_rules' ) ? fishotel_delivery_rules()->why_not( $old, null, false ) : [ 'code' => '' ];
+            $was = 'The date saved before, ' . FisHotel_US_Dates::show( $old )
+                . ( FisHotel_Delivery_Rules::CODE_TOO_SOON === ( $why['code'] ?? '' ) ? ', was too soon to ship on.' : ', was no longer a day we deliver on.' );
         }
         $note = $joined
             ? 'FISHOTEL NOTICE (pay page): delivery date set to ' . FisHotel_US_Dates::show( $new ) . ', the day of the customer\'s other open order to the same address. ' . $was

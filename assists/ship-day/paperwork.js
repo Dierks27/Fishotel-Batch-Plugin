@@ -535,6 +535,23 @@
         var labPages = lab ? await rx.copyPages(lab, repeatIndices(lab.getPageIndices(), boxes.length * copies)) : [];
 
         var rxKit = await makeKit(L, rx);
+        // Invoices only MADE, never added to the file (10.42.1): the invoice
+        // plugin makes one on this request, so the customer keeps the Invoice
+        // button in My Account.
+        async function makeOnly(mk) {
+            for (var mi = 0; mi < mk.length; mi++) {
+                progress('Making the own invoice of order #' + mk[mi].number + ' (not printed)...');
+                var made = null;
+                try {
+                    made = await io.fetchBytes(mk[mi].url);
+                } catch (e) {
+                    made = null;
+                }
+                if (!made || !isPdf(made)) {
+                    warnings.push('Order #' + mk[mi].number + ': its own invoice (for the customer\u2019s account) could not be made — open the order and use the invoice button once.');
+                }
+            }
+        }
         var images = {};
         var sheets = plan.sheets || {};
 
@@ -569,19 +586,7 @@
             // invoice is printed instead, or nothing of theirs is packed): the
             // invoice plugin makes it on this request, so the customer keeps the
             // Invoice button in My Account. Never added to the file.
-            var mk = box.make || [];
-            for (var mi = 0; mi < mk.length; mi++) {
-                progress('Making the own invoice of order #' + mk[mi].number + ' (not printed)...');
-                var made = null;
-                try {
-                    made = await io.fetchBytes(mk[mi].url);
-                } catch (e) {
-                    made = null;
-                }
-                if (!made || !isPdf(made)) {
-                    warnings.push('Order #' + mk[mi].number + ': its own invoice (for the customer\u2019s account) could not be made — open the order and use the invoice button once.');
-                }
-            }
+            await makeOnly(box.make || []);
             for (var a = 0; a < accPer; a++) {
                 brother.addPage(accPages[bi * accPer + a]);
             }
@@ -619,6 +624,10 @@
                 drawProductSheet(rxKit, sheet, images[key]);
             }
         }
+
+        // 10.42: an order of only gift cards or other items that are not
+        // shipped has no box and no paperwork; its own invoice is still made.
+        await makeOnly(plan.make || []);
 
         if (plan.pages) {
             progress('Drawing the pick list and the weather overview...');

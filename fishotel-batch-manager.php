@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.42.1 - Day's paperwork: the printed combined invoice shows what was paid for the box's orders and their own numbers; each order's own invoice is still made for My Account and Today; a stale name or address on the combined order prints each order's own
- * Version:           10.42.1
+ * Description:       v10.42 - Day's paperwork: one invoice per combined box with the orders' real totals, none for an order with nothing to pack; gift cards left off the printed copy only, by the pick list's rule. With 10.41: 24 hours of notice for fish orders, pick list in tank order
+ * Version:           10.42
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
  */
@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'FISHOTEL_VERSION', '10.42.1' );
+define( 'FISHOTEL_VERSION', '10.42' );
 define( 'FISHOTEL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FISHOTEL_PLUGIN_FILE', __FILE__ );
 
