@@ -1266,6 +1266,23 @@ class FisHotel_Ship_Day {
     }
 
     /**
+     * line_ships_in_box() for an order line on its own: reads the line's
+     * product and kind the way rows_for_order() reads them (10.42).
+     *
+     * @param object $item The order line.
+     */
+    public static function item_ships_in_box( $item ) {
+        if ( ! is_object( $item ) ) {
+            return true;
+        }
+        $product = method_exists( $item, 'get_product' ) ? $item->get_product() : null;
+        $product = is_object( $product ) ? $product : null;
+        $name    = method_exists( $item, 'get_name' ) ? trim( (string) $item->get_name() ) : '';
+        $class   = self::row_kind_for_item( self::item_meta( $item ), self::product_category_slugs( $product ), $name, null !== $product )['class'];
+        return self::line_ships_in_box( $item, $product, $class );
+    }
+
+    /**
      * What is left of one order's lines for the box (10.42, the paperwork's
      * "nothing to pack" test). Each still-to-ship line_item is counted once,
      * read exactly as rows_for_order() reads it — shipped, never-ships ('na')

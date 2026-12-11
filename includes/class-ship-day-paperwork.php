@@ -578,7 +578,10 @@ class FisHotel_Ship_Day_Paperwork {
                 if ( ! is_object( $item ) ) {
                     continue;
                 }
-                $lid                 = method_exists( $item, 'get_id' ) ? (int) $item->get_id() : (int) $item_id;
+                $lid = method_exists( $item, 'get_id' ) ? (int) $item->get_id() : (int) $item_id;
+                if ( ! isset( $copy[ $sid ][ $lid ] ) && ! FisHotel_Ship_Day::item_ships_in_box( $item ) ) {
+                    continue; // a gift card / item not shipped: the theme (1.36.0) no longer copies it into the box
+                }
                 $own[ $sid ][ $lid ] = method_exists( $item, 'get_quantity' ) ? (int) $item->get_quantity() : 1;
             }
         }
@@ -784,11 +787,34 @@ class FisHotel_Ship_Day_Paperwork {
                 'why'   => $why,
             ];
         }
-        self::$left_off[ (int) $order->get_id() ] = $off;
         $in_box = FisHotel_Ship_Day::box_orders( $order );
         if ( is_object( $in_box['wrapper'] ?? null ) && $in_box['orders'] ) {
             self::$box_live[ (int) $order->get_id() ] = $in_box['orders'];
+            // The theme (1.36.0) no longer copies a gift card or another item
+            // that is not shipped into the combined order, but the totals
+            // below are the orders' own, so such a line is named here too.
+            $copied = [];
+            foreach ( (array) $order->get_items( 'line_item' ) as $c ) {
+                if ( is_object( $c ) && method_exists( $c, 'get_meta' ) ) {
+                    $copied[ (int) FisHotel_Ship_Day::scalar_meta( $c->get_meta( '_fishotel_source_order' ) ) . ':' . (int) FisHotel_Ship_Day::scalar_meta( $c->get_meta( '_fishotel_source_line_item_id' ) ) ] = true;
+                }
+            }
+            foreach ( $in_box['orders'] as $o ) {
+                foreach ( (array) $o->get_items( 'line_item' ) as $iid => $li ) {
+                    $lid = is_object( $li ) && method_exists( $li, 'get_id' ) ? (int) $li->get_id() : (int) $iid;
+                    if ( ! is_object( $li ) || isset( $copied[ (int) $o->get_id() . ':' . $lid ] ) || FisHotel_Ship_Day::item_ships_in_box( $li ) ) {
+                        continue;
+                    }
+                    $off[] = [
+                        'name'  => FisHotel_Ship_Day::clean_text( method_exists( $li, 'get_name' ) ? (string) $li->get_name() : '' ),
+                        'qty'   => (string) ( method_exists( $li, 'get_quantity' ) ? (int) $li->get_quantity() : 1 ),
+                        'price' => method_exists( $o, 'get_formatted_line_subtotal' ) ? FisHotel_Ship_Day::clean_text( (string) $o->get_formatted_line_subtotal( $li ) ) : '',
+                        'why'   => 'gift_card',
+                    ];
+                }
+            }
         }
+        self::$left_off[ (int) $order->get_id() ] = $off;
         return $kept;
     }
 
