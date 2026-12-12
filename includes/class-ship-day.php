@@ -1308,6 +1308,36 @@ class FisHotel_Ship_Day {
     }
 
     /**
+     * Why an order line is not in the box, for the small note the printed
+     * invoice puts after its name (10.42): '' when it goes in the box, else
+     *   'gift_card'  is_gift_card_product() — the gift card is e-mailed;
+     *   'ea'         is_ea_line() — the pick list's "(EA SHIPS)": the
+     *                supplier ships it;
+     *   'not_in_box' any other line item_copied_into_box() leaves out (a
+     *                Virtual item, a line staff marked N/A).
+     * No rule of its own: the same tests the pick list and the combined
+     * order use, read the way item_ships_in_box() reads a line. Reads only.
+     *
+     * @param object $item The order line.
+     */
+    public static function item_box_note_kind( $item ) {
+        if ( ! is_object( $item ) ) {
+            return '';
+        }
+        $product = method_exists( $item, 'get_product' ) ? $item->get_product() : null;
+        $product = is_object( $product ) ? $product : null;
+        if ( self::is_gift_card_product( $product ) ) {
+            return 'gift_card';
+        }
+        $name  = method_exists( $item, 'get_name' ) ? trim( (string) $item->get_name() ) : '';
+        $class = self::row_kind_for_item( self::item_meta( $item ), self::product_category_slugs( $product ), $name, null !== $product )['class'];
+        if ( self::is_ea_line( $item, $product, $class ) ) {
+            return 'ea';
+        }
+        return self::item_copied_into_box( $item ) ? '' : 'not_in_box';
+    }
+
+    /**
      * What is left of one order's lines for the box (10.42, the paperwork's
      * "nothing to pack" test). Each still-to-ship line_item is counted once,
      * read exactly as rows_for_order() reads it — shipped, never-ships ('na')

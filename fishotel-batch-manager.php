@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.42 - Day's paperwork: one invoice per combined box with the orders' real totals, none for an order with nothing to pack; gift cards left off the printed copy only. With 10.41: a fish order never ships the day it is placed, the daily limit counts boxes, pick list in tank order
+ * Description:       v10.42 - Day's paperwork: one invoice per combined box with the orders' real totals, none for an order with nothing to pack; printed copy lists gift cards with (check your e-mail). With 10.41: a fish order never ships the day it is placed, the daily limit counts boxes, pick list in tank order
  * Version:           10.42
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager

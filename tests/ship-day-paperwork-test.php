@@ -232,6 +232,7 @@ class FH_P_Item {
     public $qty;
     public $product;
     public $meta;
+    public $total = 0.0; // the line's subtotal (what the customer paid for it)
     public function __construct( $id, $name, $qty, $product, $meta = [] ) {
         $this->id      = $id;
         $this->name    = $name;
@@ -298,6 +299,10 @@ class FH_P_Order {
     }
     public function get_items( $types = 'line_item' ) {
         return $this->items;
+    }
+    /** As WooCommerce: the line's subtotal as money (what the invoice plugin prints in the price column). */
+    public function get_formatted_line_subtotal( $item ) {
+        return wc_price( (float) $item->total );
     }
     public $refunds = []; // item id => qty refunded
     public function get_qty_refunded_for_item( $id ) {
@@ -732,7 +737,8 @@ function fh_box( $id, array $source_ids, array $day, array $skip_lines = [] ) {
             }
             $meta['_fishotel_source_order']        = (string) $sid;
             $meta['_fishotel_source_line_item_id'] = (string) $iid;
-            $copies[ 900 + $n ] = new FH_P_Item( 900 + $n, $item->name, $item->qty, $item->product, $meta );
+            $copies[ 900 + $n ]        = new FH_P_Item( 900 + $n, $item->name, $item->qty, $item->product, $meta );
+            $copies[ 900 + $n ]->total = $item->total;
             $n++;
         }
     }
@@ -986,7 +992,7 @@ foreach ( array_merge( array_values( $saved_orders ), array_values( $GLOBALS['fh
 }
 check( '"something to pack" is exactly "the pick list boxes a fish or dry-goods row", gift cards included', $same_as_pick );
 
-section( 'the printed copy leaves gift cards and supplier-shipped lines off — that copy only' );
+section( 'the printed copy lists every line, with a small note on a line that is not in the box — that copy only' );
 $copy_items = function ( FH_P_Order $o ) {
     $out = [];
     foreach ( $o->items as $iid => $item ) {
@@ -994,41 +1000,69 @@ $copy_items = function ( FH_P_Order $o ) {
     }
     return $out;
 };
+/** The note the printed copy adds after a line's name ('' when none). */
+$note_in = function ( $data ) {
+    return preg_match( '#<span class="fishotel-box-copy-note" style="font-size:8pt;font-weight:normal;color:\#555555;">([^<]*)</span>$#', (string) ( $data['name'] ?? '' ), $m ) ? html_entity_decode( $m[1], ENT_QUOTES ) : '';
+};
+/** The line's name without the note. */
+$bare = function ( $data ) {
+    return preg_replace( '# <span class="fishotel-box-copy-note"[^>]*>[^<]*</span>$#', '', (string) ( $data['name'] ?? '' ) );
+};
+$listed = function ( array $items ) use ( $note_in, $bare ) {
+    $out = [];
+    foreach ( $items as $data ) {
+        $n     = $note_in( $data );
+        $out[] = html_entity_decode( $bare( $data ), ENT_QUOTES ) . ( '' !== $n ? ' ' . $n : '' );
+    }
+    return $out;
+};
 $box310 = $GLOBALS['fh_orders'][310];
 $all    = $copy_items( $box310 );
 $C      = 'FisHotel_Ship_Day_Paperwork';
 $_GET   = [];
-check( 'no packing-copy mark on the request (an e-mail, My Account, the order screen\'s own button): every line stays', $all === $C::packing_copy_items( $all, $box310, 'invoice' ) );
+check( 'no packing-copy mark on the request (an e-mail, My Account, the order screen\'s own button): every line exactly as it came, no note', $all === $C::packing_copy_items( $all, $box310, 'invoice' ) );
 $_GET = [ 'action' => 'generate_wpo_wcpdf', $C::COPY_VAR => '1' ];
 $left = $C::packing_copy_items( $all, $box310, 'invoice' );
-check( 'the packing copy of box #310: the gift card line is left off, every other line kept in order', [ 901, 902, 903, 905 ] === array_keys( $left ) && 'Gift Card' === $all[904]['name'], json_encode( array_keys( $left ) ) );
+check( 'the packing copy of box #310 (an older box: the gift card line was copied into it): every line listed once, in the orders\' own order', [ 901, 902, 903, 904, 905 ] === array_keys( $left ), json_encode( array_keys( $left ) ) );
+check( '... the gift card line carries "(check your e-mail)" right after its name, in small light type; no other line has a note', [ 'Yellow Tang', 'Flame Angel', 'PraziPro', 'Gift Card (check your e-mail)', 'Firefish' ] === $listed( $left ), json_encode( $listed( $left ) ) );
+$same = true;
+foreach ( $all as $k => $data ) {
+    $copy_k = $left[ $k ];
+    $copy_k['name'] = $bare( $copy_k );
+    $same = $same && $copy_k === $data;
+}
+check( '... and nothing else about any line changes (quantity, price, the rest of the plugin\'s data)', $same );
 $note = fh_capture( function () use ( $C, $box310 ) { $C::packing_copy_note( 'invoice', $box310 ); } );
-check( '... and under the totals one plain line says what was left off and that the totals include it', false !== strpos( $note, 'Not in this box, so not listed above: Gift Card × 1 ($40.00).' ) && false !== strpos( $note, 'The totals above still include them.' ), $note );
+check( '... and under the totals no line names something left off any more (nothing is left off)', false === strpos( $note, 'Not in this box' ) && false === strpos( $note, 'not listed above' ) && false === strpos( $note, 'still include them' ) && false !== strpos( $note, 'In this box: orders #311, #312, #313.' ), $note );
 $box370 = $GLOBALS['fh_orders'][370];
 $left   = $C::packing_copy_items( $copy_items( $box370 ), $box370, 'invoice' );
-$note   = fh_capture( function () use ( $C, $box370 ) { $C::packing_copy_note( 'invoice', $box370 ); } );
-check( 'box #370: the supplier-shipped line is left off, the fish stay', [ 901, 903 ] === array_keys( $left ) && false !== strpos( $note, 'Coral food (EverythingAquatic) × 1 ($20.00) — the supplier ships it' ), json_encode( array_keys( $left ) ) . $note );
+check( 'box #370: the line the supplier ships is listed with "(ships separately)", the fish without a note', [ 'Yellow Tang', 'Coral food (EverythingAquatic) (ships separately)', 'Firefish' ] === $listed( $left ), json_encode( $listed( $left ) ) );
 $box440 = $GLOBALS['fh_orders'][440];
 $left   = $C::packing_copy_items( $copy_items( $box440 ), $box440, 'invoice' );
 $note   = fh_capture( function () use ( $C, $box440 ) { $C::packing_copy_note( 'invoice', $box440 ); } );
-check( 'box #440 (the gift card not copied into the combined order): every copied line kept, and the gift card the totals still include is named under them', 3 === count( $left ) && false !== strpos( $note, 'Not in this box, so not listed above: Gift Card × 1.' ) && false !== strpos( $note, 'In this box: orders #441, #442.' ), json_encode( array_keys( $left ) ) . $note );
+check( 'box #440 (made by the theme 1.36.0: no copy of the gift card in the combined order): the gift card is taken from its own order and listed in its place, once, with its note', [ 'Yellow Tang', 'Firefish', 'PraziPro', 'Gift Card (check your e-mail)' ] === $listed( $left ) && [ 901, 902, 903 ] === array_slice( array_keys( $left ), 0, 3 ), json_encode( $listed( $left ) ) . json_encode( array_keys( $left ) ) );
+$card_line = (array) ( array_values( $left )[3] ?? [] );
+check( '... from its own order: its quantity, its price (that order\'s own line subtotal), the order line itself and its product', 1 === (int) ( $card_line['quantity'] ?? 0 ) && '$0.00' === html_entity_decode( strip_tags( (string) ( $card_line['order_price'] ?? '' ) ), ENT_QUOTES ) && ( $card_line['item'] ?? null ) === $GLOBALS['fh_orders'][442]->items[3] && ( $card_line['product'] ?? null ) === $GLOBALS['fh_orders'][442]->items[3]->product && 3 === (int) ( $card_line['item_id'] ?? 0 ), json_encode( array_diff_key( $card_line, [ 'item' => 1, 'product' => 1 ] ) ) );
+check( '... and no line under the totals names it', false === strpos( $note, 'Not in this box' ) && false !== strpos( $note, 'In this box: orders #441, #442.' ), $note );
 $o330 = $GLOBALS['fh_orders'][330];
-check( 'nothing to leave off: every line kept and no line printed', $copy_items( $o330 ) === $C::packing_copy_items( $copy_items( $o330 ), $o330, 'invoice' ) && '' === fh_capture( function () use ( $C, $o330 ) { $C::packing_copy_note( 'invoice', $o330 ); } ) );
+check( 'an order with nothing that needs a note: every line exactly as it came and no line printed under the totals', $copy_items( $o330 ) === $C::packing_copy_items( $copy_items( $o330 ), $o330, 'invoice' ) && '' === fh_capture( function () use ( $C, $o330 ) { $C::packing_copy_note( 'invoice', $o330 ); } ) );
 check( 'the packing slip document is never changed', $all === $C::packing_copy_items( $all, $box310, 'packing-slip' ) );
 $GLOBALS['fh_can'] = false;
-check( 'someone who cannot run the paperwork (a customer adding the mark by hand): every line stays', $all === $C::packing_copy_items( $all, $box310, 'invoice' ) );
+check( 'someone who cannot run the paperwork (a customer adding the mark by hand): every line exactly as it came', $all === $C::packing_copy_items( $all, $box310, 'invoice' ) );
 $GLOBALS['fh_can'] = true;
 $GLOBALS['fh_options']['wpo_wcpdf_documents_settings_invoice'] = $wpo_invoice_on + [ 'archive_pdf' => '1' ];
-check( 'the invoice plugin keeps a stored copy of each PDF ("archive"): every line stays (the stored copy could be the one e-mailed later)', $all === $C::packing_copy_items( $all, $box310, 'invoice' ) );
+check( 'the invoice plugin keeps a stored copy of each PDF ("archive"): every line exactly as it came (the stored copy could be the one e-mailed later)', $all === $C::packing_copy_items( $all, $box310, 'invoice' ) );
 $GLOBALS['fh_options']['wpo_wcpdf_documents_settings_invoice'] = $wpo_invoice_on;
 $GLOBALS['fh_wpo_doc_asked'] = [];
 $C::packing_copy_items( $all, $box310, 'invoice' );
-check( 'leaving lines off builds no document object of its own', [] === $GLOBALS['fh_wpo_doc_asked'] );
+$C::packing_copy_items( $copy_items( $box440 ), $box440, 'invoice' );
+check( 'the notes and the lines taken from the orders build no document object of their own', [] === $GLOBALS['fh_wpo_doc_asked'] );
 $_GET = [ $C::COPY_VAR => '0' ];
-check( 'any other value of the mark: every line stays', $all === $C::packing_copy_items( $all, $box310, 'invoice' ) );
+check( 'any other value of the mark: every line exactly as it came', $all === $C::packing_copy_items( $all, $box310, 'invoice' ) );
 $_GET = [];
 check( 'not an array (another filter broke it): handed back as it came', 'x' === $C::packing_copy_items( 'x', $box310, 'invoice' ) );
 check( 'the plugin hooks the invoice plugin\'s item list and the line under the totals', false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/fishotel-batch-manager.php' ), "add_filter( 'wpo_wcpdf_order_items_data', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_items' ], 20, 3 );" ) && false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/fishotel-batch-manager.php' ), "add_action( 'wpo_wcpdf_after_order_details', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_note' ], 10, 2 );" ) );
+check( 'the sentence that named what was left off is gone from the code', false === strpos( (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-ship-day-paperwork.php' ), 'not listed above' ) );
 section( 'the printed combined invoice shows what was paid for the orders in the box (that copy only)' );
 $GLOBALS['fh_orders'][311]->extra += [ 'get_subtotal' => 50, 'get_total_discount' => 0, 'get_shipping_total' => 40, 'get_total_fees' => 0, 'get_total_tax' => 0, 'get_total' => 90, 'get_total_refunded' => 0, 'get_payment_method_title' => 'Card' ];
 $GLOBALS['fh_orders'][312]->extra += [ 'get_subtotal' => 100, 'get_total_discount' => 10, 'get_shipping_total' => 40, 'get_total_fees' => -5, 'get_total_tax' => 0, 'get_total' => 125, 'get_total_refunded' => 20, 'get_payment_method_title' => 'Card', 'get_customer_note' => 'Please leave at the side door' ];
@@ -1165,7 +1199,7 @@ $v_rows   = array_column( FisHotel_Ship_Day::rows_for_order( $virtual ), 'name' 
 check( 'a Virtual item the theme says is not shipped: not on the pick list', ! in_array( 'Video consult', $v_rows, true ) && in_array( 'PraziPro', $v_rows, true ), json_encode( $v_rows ) );
 check( '... not counted as something to pack', [ 'pack' => 2, 'gift_card' => 1, 'ea' => 0 ] === FisHotel_Ship_Day::pack_counts( $virtual ), json_encode( FisHotel_Ship_Day::pack_counts( $virtual ) ) );
 $v_left = $C::packing_copy_items( $copy_items( $virtual ), $virtual, 'invoice' );
-check( '... and left off the printed copy, the fish and the dry good kept', [ 1, 3 ] === array_keys( $v_left ), json_encode( array_keys( $v_left ) ) );
+check( '... and listed on the printed copy with "(not in this box)", the fish and the dry good without a note', [ 'Yellow Tang', 'Video consult (not in this box)', 'PraziPro' ] === $listed( $v_left ) && [ 1, 2, 3 ] === array_keys( $v_left ), json_encode( $listed( $v_left ) ) );
 $only_v = new FH_P_Order( 502, 'processing', $thu, [ 1 => new FH_P_Item( 1, 'Video consult', 1, $consult ) ] );
 check( 'an order of only that item: nothing on the pick list and nothing to pack', [] === FisHotel_Ship_Day::rows_for_order( $only_v ) && 0 === FisHotel_Ship_Day::pack_counts( $only_v )['pack'] );
 $GLOBALS['fh_p_not_shipped'] = [ 10 => true ];
@@ -1186,13 +1220,95 @@ $p450    = $C::box_invoice_problem( $box450, [ $GLOBALS['fh_orders'][451], $GLOB
 check( 'a box whose combined order has no copy of a fish line marked N/A (the theme leaves it out by its own rule): the combined invoice still stands for the box', '' === $p450['reason'], json_encode( $p450 ) );
 $left450 = $C::packing_copy_items( $copy_items( $box450 ), $box450, 'invoice' );
 $note450 = fh_capture( function () use ( $C, $box450 ) { $C::packing_copy_note( 'invoice', $box450 ); } );
-check( '... and the N/A line the totals still include is named under them', 2 === count( $left450 ) && false !== strpos( $note450, 'Not in this box, so not listed above: Bicolor Blenny × 1' ), json_encode( array_keys( $left450 ) ) . $note450 );
+check( '... and the N/A line is taken from its own order and listed in its place with "(not in this box)"; nothing named under the totals', [ 'Yellow Tang', 'Firefish', 'Bicolor Blenny (not in this box)' ] === $listed( $left450 ) && false === strpos( $note450, 'Not in this box' ), json_encode( $listed( $left450 ) ) . $note450 );
 $GLOBALS['fh_orders'][453] = fh_box( 453, [ 451, 452 ], $thu, [ '452:1' ] );
 check( '... while a missing fish that does go in the box is still a mismatch', 'lines' === $C::box_invoice_problem( $GLOBALS['fh_orders'][453], [ $GLOBALS['fh_orders'][451], $GLOBALS['fh_orders'][452] ] )['reason'] );
 unset( $GLOBALS['fh_orders'][450], $GLOBALS['fh_orders'][451], $GLOBALS['fh_orders'][452], $GLOBALS['fh_orders'][453] );
 $GLOBALS['fh_p_throw'] = [ 16 => true ];
 check( 'when the theme\'s rule fails, a dry good goes in the box as before: on the pick list, something to pack, expected on the combined order', in_array( 'Video consult', array_column( FisHotel_Ship_Day::rows_for_order( $only_v ), 'name' ), true ) && 1 === FisHotel_Ship_Day::pack_counts( $only_v )['pack'] && FisHotel_Ship_Day::item_copied_into_box( $only_v->items[1] ) );
 $GLOBALS['fh_p_throw'] = [];
+$_GET = [];
+
+section( 'the printed invoice adds up: every line the customer paid for, with its price, a note on what is not in the box' );
+$priced = function ( $iid, $name, $qty, $product, $total, $meta = [] ) {
+    $i        = new FH_P_Item( $iid, $name, $qty, $product, $meta );
+    $i->total = (float) $total;
+    return $i;
+};
+/** What the invoice plugin hands the filter: one entry per line of THIS order, its price from this order's line subtotal. */
+$wpo_items = function ( FH_P_Order $o ) {
+    $out = [];
+    foreach ( $o->items as $iid => $item ) {
+        $out[ $iid ] = [ 'item_id' => $iid, 'row_class' => 'item-' . $iid, 'name' => $item->name, 'quantity' => $item->qty, 'order_price' => $o->get_formatted_line_subtotal( $item ), 'item' => $item, 'product' => $item->product ];
+    }
+    return $out;
+};
+$cents = function ( array $items ) {
+    $sum = 0;
+    foreach ( $items as $data ) {
+        $sum += (int) round( 100 * (float) str_replace( [ '$', ',' ], '', html_entity_decode( strip_tags( (string) $data['order_price'] ), ENT_QUOTES ) ) );
+    }
+    return $sum;
+};
+$odd_card = 'Gift Card <b>"$50" & more</b>'; // a name with markup and quotes in it
+/** Three orders of one customer in box $box: a fish and a gift card; a line the supplier ships and a fish; dry goods ×2. */
+$make_box = function ( $box, array $skip ) use ( $priced, $tang, $card, $eafood, $prazi, $thu, $odd_card ) {
+    $a = $box + 1;
+    $b = $box + 2;
+    $c = $box + 3;
+    $GLOBALS['fh_orders'][ $a ] = fh_src( $a, $box, [ 1 => $priced( 1, 'Yellow Tang', 1, $tang, 40 ), 2 => $priced( 2, $odd_card, 1, $card, 50 ) ] );
+    $GLOBALS['fh_orders'][ $b ] = fh_src( $b, $box, [ 1 => $priced( 1, 'Coral food (EverythingAquatic)', 1, $eafood, 20 ), 2 => $priced( 2, 'Firefish', 1, $tang, 30 ) ] );
+    $GLOBALS['fh_orders'][ $c ] = fh_src( $c, $box, [ 1 => $priced( 1, 'PraziPro', 2, $prazi, 30 ) ] );
+    foreach ( [ $a => 90, $b => 50, $c => 30 ] as $sid => $sub ) {
+        $GLOBALS['fh_orders'][ $sid ]->extra = [ 'get_billing_email' => 'same.buyer@example.test', 'get_customer_id' => 7, 'get_shipping_address_1' => '5 Example Lane', 'get_subtotal' => $sub, 'get_total_discount' => 0, 'get_shipping_total' => 40, 'get_total_fees' => 0, 'get_total_tax' => 0, 'get_total' => $sub + 40, 'get_total_refunded' => 0, 'get_payment_method_title' => 'Card' ];
+    }
+    $GLOBALS['fh_orders'][ $box ] = fh_box( $box, [ $a, $b, $c ], $thu, $skip );
+    return $GLOBALS['fh_orders'][ $box ];
+};
+$_GET    = [ 'action' => 'generate_wpo_wcpdf', $C::COPY_VAR => '1' ];
+$GLOBALS['fh_filters']['wpo_wcpdf_order_item_data'] = [ function ( $data, $order, $type ) {
+    $GLOBALS['fh_item_data_seen'][] = [ (int) $order->get_id(), (int) $data['item_id'], $type ];
+    return $data;
+} ];
+$GLOBALS['fh_item_data_seen'] = [];
+$new_box = $make_box( 460, [ '461:2' ] ); // the theme 1.36.0: the gift card is not copied
+$old_box = $make_box( 470, [] );          // an older box: the gift card was copied
+$want    = [ 'Yellow Tang', $odd_card . ' (check your e-mail)', 'Coral food (EverythingAquatic) (ships separately)', 'Firefish', 'PraziPro' ];
+check( 'both boxes can print the one combined invoice', '' === $C::box_invoice_problem( $new_box, [ $GLOBALS['fh_orders'][461], $GLOBALS['fh_orders'][462], $GLOBALS['fh_orders'][463] ] )['reason'] && '' === $C::box_invoice_problem( $old_box, [ $GLOBALS['fh_orders'][471], $GLOBALS['fh_orders'][472], $GLOBALS['fh_orders'][473] ] )['reason'] );
+$new_list = $C::packing_copy_items( $wpo_items( $new_box ), $new_box, 'invoice' );
+$new_tot  = $C::packing_copy_totals( [ 'cart_subtotal' => [ 'label' => 'Subtotal', 'value' => '$110.00' ] ], $new_box );
+$old_list = $C::packing_copy_items( $wpo_items( $old_box ), $old_box, 'invoice' );
+$old_tot  = $C::packing_copy_totals( [ 'cart_subtotal' => [ 'label' => 'Subtotal', 'value' => '$170.00' ] ], $old_box );
+check( '(a) a box made by the theme 1.36.0 (no copy of the gift card): all five lines, in the orders\' own order, each once, with its note', $want === $listed( $new_list ), json_encode( $listed( $new_list ) ) );
+check( '(b) an older box that still holds the gift card line: the same five lines, the gift card once (never twice)', $want === $listed( $old_list ), json_encode( $listed( $old_list ) ) );
+check( '... the quantities are the orders\' own (dry goods ×2)', [ 1, 1, 1, 1, 2 ] === array_map( 'intval', array_column( array_values( $new_list ), 'quantity' ) ) && [ 1, 1, 1, 1, 2 ] === array_map( 'intval', array_column( array_values( $old_list ), 'quantity' ) ) );
+check( '... and the lines add up to the subtotal printed under them: $170.00 = $90 + $50 + $30 (the gift card\'s $50 included)', 17000 === $cents( $new_list ) && 17000 === $cents( $old_list ) && 'Subtotal $170.00' === $new_tot['cart_subtotal']['label'] . ' ' . html_entity_decode( strip_tags( $new_tot['cart_subtotal']['value'] ), ENT_QUOTES ) && $new_tot === $old_tot, $cents( $new_list ) . ' / ' . $cents( $old_list ) . ' / ' . json_encode( $new_tot['cart_subtotal'] ?? null ) );
+$built = null;
+foreach ( $new_list as $k => $data ) {
+    if ( $data['item'] === $GLOBALS['fh_orders'][461]->items[2] ) {
+        $built = $data;
+    }
+}
+check( '... the gift card taken from its own order: its name escaped (markup and quotes print as text), then the note, its price $50.00 from that order', is_array( $built ) && 'Gift Card &lt;b&gt;&quot;$50&quot; &amp; more&lt;/b&gt; <span class="fishotel-box-copy-note" style="font-size:8pt;font-weight:normal;color:#555555;">(check your e-mail)</span>' === $built['name'] && '$50.00' === html_entity_decode( strip_tags( $built['order_price'] ), ENT_QUOTES ), json_encode( $built['name'] ?? null ) );
+check( '... and handed to the invoice plugin\'s own per-line filter with ITS order (so the theme\'s refund marks read the right order)', [ [ 461, 2, 'invoice' ] ] === $GLOBALS['fh_item_data_seen'], json_encode( $GLOBALS['fh_item_data_seen'] ) );
+check( '... a copied line keeps the invoice plugin\'s own name (its markup is the plugin\'s to clean) with only the note added', $odd_card . ' <span class="fishotel-box-copy-note" style="font-size:8pt;font-weight:normal;color:#555555;">(check your e-mail)</span>' === array_values( $old_list )[1]['name'] );
+$GLOBALS['fh_filters']['wpo_wcpdf_order_item_data'] = [];
+foreach ( [ 460, 461, 462, 463, 470, 471, 472, 473 ] as $gone ) {
+    unset( $GLOBALS['fh_orders'][ $gone ] );
+}
+// An order on its own (in no box) with a fish and a gift card.
+$solo = new FH_P_Order( 490, 'processing', $thu, [ 1 => $priced( 1, 'Yellow Tang', 1, $tang, 40 ), 2 => $priced( 2, 'Gift Card', 1, $card, 50 ) ] );
+$solo_items = $wpo_items( $solo );
+$solo_list  = $C::packing_copy_items( $solo_items, $solo, 'invoice' );
+check( 'an order on its own with a fish and a gift card: both lines listed (the gift card is no longer left off there either), the gift card with its note, $90.00 in all', [ 'Yellow Tang', 'Gift Card (check your e-mail)' ] === $listed( $solo_list ) && 9000 === $cents( $solo_list ), json_encode( $listed( $solo_list ) ) );
+check( '... and nothing printed under its totals', '' === fh_capture( function () use ( $C, $solo ) { $C::packing_copy_note( 'invoice', $solo ); } ) );
+$_GET = [];
+check( '... while the invoice the customer gets by e-mail or opens in My Account (no mark) is exactly as the invoice plugin made it', $solo_items === $C::packing_copy_items( $solo_items, $solo, 'invoice' ) );
+$GLOBALS['fh_can'] = false;
+$_GET = [ 'action' => 'generate_wpo_wcpdf', $C::COPY_VAR => '1' ];
+check( '... also when the customer adds the mark to the link by hand', $solo_items === $C::packing_copy_items( $solo_items, $solo, 'invoice' ) );
+$GLOBALS['fh_can'] = true;
+check( 'the three notes, in plain words: a gift card, a line the supplier ships, anything else not in the box', method_exists( $C, 'box_copy_note_text' ) && 'check your e-mail' === $C::box_copy_note_text( 'gift_card' ) && 'ships separately' === $C::box_copy_note_text( 'ea' ) && 'not in this box' === $C::box_copy_note_text( 'not_in_box' ) && '' === $C::box_copy_note_text( '' ) );
 $_GET = [];
 
 $main = (string) file_get_contents( dirname( __DIR__ ) . '/fishotel-batch-manager.php' );

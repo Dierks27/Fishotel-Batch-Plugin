@@ -17,9 +17,11 @@
  *       warning; a box with one order left and an order in no box print that
  *       order's own; an order with nothing to pack (only gift cards / lines
  *       the supplier ships) prints none. The links carry ?fishotel_box_copy=1:
- *       on that request only, packing_copy_items() leaves gift cards and
- *       supplier-shipped lines off the printed invoice and packing_copy_note()
- *       names them under the totals. 10.42.1: on the combined order's packing
+ *       on that request only, packing_copy_items() lists every line the
+ *       customer paid for (a combined order's from its orders, in their own
+ *       order) and puts a small note after the name of a line that is not in
+ *       the box: "(check your e-mail)", "(ships separately)", "(not in this
+ *       box)". 10.42.1: on the combined order's packing
  *       copy packing_copy_totals() shows what was paid for the orders in the
  *       box and the note gives their own numbers; every order whose own
  *       invoice is not printed (in a box whose combined invoice prints, or
@@ -709,8 +711,8 @@ class FisHotel_Ship_Day_Paperwork {
 
     /**
      * The invoice link of the day's paperwork, marked as the PACKING copy
-     * (?fishotel_box_copy=1): only that request leaves gift cards and lines the
-     * supplier ships off the printed invoice (packing_copy_items()). The link
+     * (?fishotel_box_copy=1): only that request lists every line with a small
+     * note on a line that is not in the box (packing_copy_items()). The link
      * is otherwise the plugin's own; the invoice the customer gets by e-mail
      * or opens in My Account never carries the mark.
      */
@@ -725,21 +727,74 @@ class FisHotel_Ship_Day_Paperwork {
             && function_exists( 'current_user_can' ) && current_user_can( 'manage_options' );
     }
 
-    /** What packing_copy_items() left off, per order id, for packing_copy_note(). */
-    private static $left_off = [];
     /** A combined order's live orders, per combined order id, once its packing copy's lines were read (10.42.1). */
     private static $box_live = [];
 
+    /** The small note's words for a kind from FisHotel_Ship_Day::item_box_note_kind() ('' for none). */
+    public static function box_copy_note_text( $kind ) {
+        $words = [ 'gift_card' => 'check your e-mail', 'ea' => 'ships separately', 'not_in_box' => 'not in this box' ];
+        return $words[ (string) $kind ] ?? '';
+    }
+
+    /** One line's data with the small note after its name (in smaller, lighter type), when it has one. */
+    private static function with_note( array $data, $kind ) {
+        $text = self::box_copy_note_text( $kind );
+        if ( '' !== $text ) {
+            $data['name'] = (string) ( $data['name'] ?? '' ) . ' <span class="fishotel-box-copy-note" style="font-size:8pt;font-weight:normal;color:#555555;">' . esc_html( '(' . $text . ')' ) . '</span>';
+        }
+        return $data;
+    }
+
+    /**
+     * The invoice plugin's data for a line of a source order that the
+     * combined order holds no copy of (the theme 1.36.0 does not copy a gift
+     * card or a line not shipped): its name (escaped), quantity and price —
+     * that order's own line subtotal, as the plugin prints it — then the
+     * plugin's own per-line filter with that order, as for any line.
+     */
+    private static function source_line_data( $o, $li, $lid ) {
+        $product  = method_exists( $li, 'get_product' ) ? $li->get_product() : null;
+        $product  = is_object( $product ) ? $product : null;
+        $qty      = method_exists( $li, 'get_quantity' ) ? $li->get_quantity() : 1;
+        $price    = method_exists( $o, 'get_formatted_line_subtotal' ) ? (string) $o->get_formatted_line_subtotal( $li ) : '';
+        $data     = [
+            'item_id'      => (int) $lid,
+            'row_class'    => 'item-' . (int) $lid,
+            'product_id'   => method_exists( $li, 'get_product_id' ) ? (int) $li->get_product_id() : 0,
+            'variation_id' => method_exists( $li, 'get_variation_id' ) ? (int) $li->get_variation_id() : 0,
+            'name'         => esc_html( method_exists( $li, 'get_name' ) ? (string) $li->get_name() : '' ),
+            'quantity'     => $qty,
+            'line_subtotal' => $price,
+            'line_total'   => $price,
+            'price'        => $price,
+            'order_price'  => $price,
+            'item'         => $li,
+            'product'      => $product,
+            'sku'          => null !== $product && method_exists( $product, 'get_sku' ) ? (string) $product->get_sku() : '',
+            'weight'       => null !== $product && method_exists( $product, 'get_weight' ) ? (string) $product->get_weight() : '',
+            'thumbnail'    => '',
+            'meta'         => '',
+        ];
+        $data = function_exists( 'apply_filters' ) ? apply_filters( 'wpo_wcpdf_order_item_data', $data, $o, self::INVOICE_DOC ) : $data;
+        return is_array( $data ) ? $data : [];
+    }
+
     /**
      * wpo_wcpdf_order_items_data (the invoice plugin's list of lines, built
-     * fresh for each PDF it makes): on the packing copy only, leave off the
-     * lines that are not in the box — gift cards and lines the supplier ships
-     * (the pick list's "(EA SHIPS)") — and remember them for the line under
-     * the totals. The totals are not touched. Every other request — the
-     * e-mail attachment, My Account, the order screen's own button, a
-     * packing slip — gets the list as it came. Also as it came when the
-     * plugin keeps a stored copy of its PDFs ("archive_pdf"): that stored
-     * copy could be the one e-mailed later.
+     * fresh for each PDF it makes): on the packing copy only, EVERY line the
+     * customer paid for is listed, with its quantity and price, so the list
+     * adds up to the subtotal; a line that is not in the box gets a small
+     * note after its name (FisHotel_Ship_Day::item_box_note_kind(): a gift
+     * card "(check your e-mail)", a line the supplier ships "(ships
+     * separately)", anything else not in the box "(not in this box)"). On a
+     * COMBINED order's copy the lines are its live orders' lines in their own
+     * order: the combined order's copy of a line when it has one, else the
+     * line read from its own order (the theme 1.36.0 does not copy a gift
+     * card or a line not shipped) — each once. The totals are not touched
+     * here. Every other request — the e-mail attachment, My Account, the
+     * order screen's own button, a packing slip — gets the list as it came.
+     * Also as it came when the plugin keeps a stored copy of its PDFs
+     * ("archive_pdf"): that stored copy could be the one e-mailed later.
      *
      * @param array  $items         Line data keyed by item id (each with 'item').
      * @param object $order         The order.
@@ -753,69 +808,59 @@ class FisHotel_Ship_Day_Paperwork {
         if ( ! empty( self::invoice_settings()['archive_pdf'] ) ) {
             return $items; // the plugin keeps a stored copy of its PDFs: that copy could be the one e-mailed later
         }
-        $kept = [];
-        $off  = [];
-        foreach ( $items as $key => $data ) {
-            $item    = is_array( $data ) && isset( $data['item'] ) && is_object( $data['item'] ) ? $data['item'] : null;
-            $product = null !== $item && method_exists( $item, 'get_product' ) ? $item->get_product() : null;
-            $product = is_object( $product ) ? $product : null;
-            $why     = '';
-            if ( null !== $item ) {
-                $name  = method_exists( $item, 'get_name' ) ? (string) $item->get_name() : '';
-                $meta  = [];
-                foreach ( [ FisHotel_Ship_Day::META_INV_CREDIT, FisHotel_Ship_Day::META_INV_FISH, FisHotel_Ship_Day::META_INV_TITLE, FisHotel_Ship_Day::META_INV_PRODUCT_ID, FisHotel_Ship_Day::META_FISH_ID ] as $k ) {
-                    $v          = method_exists( $item, 'get_meta' ) ? $item->get_meta( $k ) : '';
-                    $meta[ $k ] = is_scalar( $v ) ? $v : '';
-                }
-                $class = FisHotel_Ship_Day::row_kind_for_item( $meta, FisHotel_Ship_Day::product_category_slugs( $product ), $name, null !== $product )['class'];
-                // The pick list's own rule (FisHotel_Ship_Day::line_ships_in_box()):
-                // a gift card, or a dry good the theme says is not shipped.
-                if ( ! FisHotel_Ship_Day::line_ships_in_box( $item, $product, $class ) ) {
-                    $why = 'gift_card';
-                } elseif ( FisHotel_Ship_Day::is_ea_line( $item, $product, $class ) ) {
-                    $why = 'ea';
-                }
+        $item_of = function ( $data ) {
+            return is_array( $data ) && isset( $data['item'] ) && is_object( $data['item'] ) ? $data['item'] : null;
+        };
+        $in_box = FisHotel_Ship_Day::box_orders( $order );
+        if ( ! is_object( $in_box['wrapper'] ?? null ) || ! $in_box['orders'] ) {
+            $out = [];
+            foreach ( $items as $key => $data ) {
+                $item        = $item_of( $data );
+                $out[ $key ] = null === $item ? $data : self::with_note( $data, FisHotel_Ship_Day::item_box_note_kind( $item ) );
             }
-            if ( '' === $why ) {
-                $kept[ $key ] = $data;
+            return $out;
+        }
+        self::$box_live[ (int) $order->get_id() ] = $in_box['orders'];
+        // The combined order's copies, by the order line they were copied from.
+        $copy_of = [];
+        foreach ( $items as $key => $data ) {
+            $item = $item_of( $data );
+            if ( null === $item || ! method_exists( $item, 'get_meta' ) ) {
                 continue;
             }
-            $off[] = [
-                'name'  => FisHotel_Ship_Day::clean_text( (string) ( $data['name'] ?? '' ) ),
-                'qty'   => FisHotel_Ship_Day::clean_text( (string) ( $data['quantity'] ?? '' ) ),
-                'price' => FisHotel_Ship_Day::clean_text( (string) ( $data['order_price'] ?? '' ) ),
-                'why'   => $why,
-            ];
-        }
-        $in_box = FisHotel_Ship_Day::box_orders( $order );
-        if ( is_object( $in_box['wrapper'] ?? null ) && $in_box['orders'] ) {
-            self::$box_live[ (int) $order->get_id() ] = $in_box['orders'];
-            // The theme (1.36.0) no longer copies a gift card or another item
-            // that is not shipped into the combined order, but the totals
-            // below are the orders' own, so such a line is named here too.
-            $copied = [];
-            foreach ( (array) $order->get_items( 'line_item' ) as $c ) {
-                if ( is_object( $c ) && method_exists( $c, 'get_meta' ) ) {
-                    $copied[ (int) FisHotel_Ship_Day::scalar_meta( $c->get_meta( '_fishotel_source_order' ) ) . ':' . (int) FisHotel_Ship_Day::scalar_meta( $c->get_meta( '_fishotel_source_line_item_id' ) ) ] = true;
-                }
+            $src = (int) FisHotel_Ship_Day::scalar_meta( $item->get_meta( '_fishotel_source_order' ) ) . ':' . (int) FisHotel_Ship_Day::scalar_meta( $item->get_meta( '_fishotel_source_line_item_id' ) );
+            if ( '0:0' !== $src && ! isset( $copy_of[ $src ] ) ) {
+                $copy_of[ $src ] = $key;
             }
-            foreach ( $in_box['orders'] as $o ) {
-                foreach ( (array) $o->get_items( 'line_item' ) as $iid => $li ) {
-                    $lid = is_object( $li ) && method_exists( $li, 'get_id' ) ? (int) $li->get_id() : (int) $iid;
-                    if ( ! is_object( $li ) || isset( $copied[ (int) $o->get_id() . ':' . $lid ] ) || FisHotel_Ship_Day::item_copied_into_box( $li ) ) {
-                        continue;
-                    }
-                    $off[] = [
-                        'name'  => FisHotel_Ship_Day::clean_text( method_exists( $li, 'get_name' ) ? (string) $li->get_name() : '' ),
-                        'qty'   => (string) ( method_exists( $li, 'get_quantity' ) ? (int) $li->get_quantity() : 1 ),
-                        'price' => method_exists( $o, 'get_formatted_line_subtotal' ) ? FisHotel_Ship_Day::clean_text( (string) $o->get_formatted_line_subtotal( $li ) ) : '',
-                        'why'   => 'gift_card',
-                    ];
+        }
+        $out  = [];
+        $used = [];
+        foreach ( $in_box['orders'] as $o ) {
+            foreach ( (array) $o->get_items( 'line_item' ) as $iid => $li ) {
+                if ( ! is_object( $li ) ) {
+                    continue;
+                }
+                $lid  = method_exists( $li, 'get_id' ) ? (int) $li->get_id() : (int) $iid;
+                $src  = (int) $o->get_id() . ':' . $lid;
+                $kind = FisHotel_Ship_Day::item_box_note_kind( $li ); // read on the customer's own line (an N/A mark is not copied)
+                if ( isset( $copy_of[ $src ] ) ) {
+                    $key          = $copy_of[ $src ];
+                    $used[ $key ] = true;
+                    $out[ $key ]  = self::with_note( $items[ $key ], $kind );
+                    continue;
+                }
+                $data = self::source_line_data( $o, $li, $lid );
+                if ( $data ) {
+                    $out[ 'fishotel-' . $src ] = self::with_note( $data, $kind );
                 }
             }
         }
-        self::$left_off[ (int) $order->get_id() ] = $off;
-        return $kept;
+        foreach ( $items as $key => $data ) { // anything else on the combined order stays, after them, as it came
+            if ( ! isset( $used[ $key ] ) ) {
+                $out[ $key ] = $data;
+            }
+        }
+        return $out;
     }
 
     /**
@@ -885,35 +930,27 @@ class FisHotel_Ship_Day_Paperwork {
     }
 
     /**
-     * wpo_wcpdf_after_order_details: under the totals of the packing copy,
-     * one plain line naming what packing_copy_items() left off, and that the
-     * totals still include it. Nothing on any other document or request.
+     * wpo_wcpdf_after_order_details: under the totals of the packing copy of
+     * a COMBINED order's invoice, one plain line naming the orders in the box
+     * and that the totals are what was paid for them. Nothing is left off
+     * the list any more, so nothing else is said. Nothing on any other
+     * document or request.
      */
     public static function packing_copy_note( $document_type, $order ) {
         if ( self::INVOICE_DOC !== (string) $document_type || ! is_object( $order ) || ! method_exists( $order, 'get_id' ) ) {
             return;
         }
-        $off   = self::$left_off[ (int) $order->get_id() ] ?? [];
-        $live  = self::$box_live[ (int) $order->get_id() ] ?? [];
-        $lines = [];
-        if ( $live ) {
-            $numbers = [];
-            foreach ( $live as $o ) {
-                $numbers[] = '#' . $o->get_order_number();
-            }
-            // (Their customer notes are already on it: the theme prints them on the combined invoice.)
-            $lines[] = 'In this box: orders ' . implode( ', ', $numbers ) . '. The totals above are what was paid for those orders, shipping included.';
+        $live = self::$box_live[ (int) $order->get_id() ] ?? [];
+        if ( ! $live ) {
+            return;
         }
-        if ( $off ) {
-            $parts = [];
-            foreach ( $off as $line ) {
-                $parts[] = $line['name'] . ' × ' . $line['qty'] . ( '' !== $line['price'] ? ' (' . $line['price'] . ')' : '' ) . ( 'ea' === $line['why'] ? ' — the supplier ships it' : '' );
-            }
-            $lines[] = 'Not in this box, so not listed above: ' . implode( '; ', $parts ) . '. The totals above still include them.';
+        $numbers = [];
+        foreach ( $live as $o ) {
+            $numbers[] = '#' . $o->get_order_number();
         }
-        foreach ( $lines as $text ) {
-            echo '<p class="fishotel-packing-copy-note" style="margin-top:4mm;font-size:9pt;">' . esc_html( $text ) . '</p>';
-        }
+        // (Their customer notes are already on it: the theme prints them on the combined invoice.)
+        $text = 'In this box: orders ' . implode( ', ', $numbers ) . '. The totals above are what was paid for those orders, shipping included.';
+        echo '<p class="fishotel-packing-copy-note" style="margin-top:4mm;font-size:9pt;">' . esc_html( $text ) . '</p>';
     }
 
     /** One order's line items as the plain arrays invoice_product_ids() reads. */
