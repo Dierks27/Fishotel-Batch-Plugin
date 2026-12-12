@@ -746,9 +746,28 @@ class FisHotel_Ship_Day_Paperwork {
     }
 
     /**
+     * A line's details (a choice, a gift card's recipient) as the invoice
+     * plugin prints them under any line it lists itself
+     * (wpo_ips_display_item_meta(), echo off), so a line read from its own
+     * order looks like a copied one. '' when the plugin's function is
+     * missing or fails on the line.
+     */
+    private static function source_line_meta( $li ) {
+        if ( ! function_exists( 'wpo_ips_display_item_meta' ) ) {
+            return '';
+        }
+        try {
+            $html = wpo_ips_display_item_meta( $li, [ 'echo' => false ] );
+        } catch ( \Throwable $e ) {
+            return '';
+        }
+        return is_string( $html ) ? $html : '';
+    }
+
+    /**
      * The invoice plugin's data for a line of a source order that the
      * combined order holds no copy of (the theme 1.36.0 does not copy a gift
-     * card or a line not shipped): its name (escaped), quantity and price —
+     * card or a line not shipped): its name (escaped), details, quantity and price —
      * that order's own line subtotal, as the plugin prints it — then the
      * plugin's own per-line filter with that order, as for any line.
      */
@@ -773,7 +792,7 @@ class FisHotel_Ship_Day_Paperwork {
             'sku'          => null !== $product && method_exists( $product, 'get_sku' ) ? (string) $product->get_sku() : '',
             'weight'       => null !== $product && method_exists( $product, 'get_weight' ) ? (string) $product->get_weight() : '',
             'thumbnail'    => '',
-            'meta'         => '',
+            'meta'         => self::source_line_meta( $li ),
         ];
         $data = function_exists( 'apply_filters' ) ? apply_filters( 'wpo_wcpdf_order_item_data', $data, $o, self::INVOICE_DOC ) : $data;
         return is_array( $data ) ? $data : [];

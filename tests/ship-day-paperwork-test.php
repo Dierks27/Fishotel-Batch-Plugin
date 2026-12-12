@@ -226,6 +226,14 @@ class FH_P_Product {
         return $this->meta[ $key ] ?? '';
     }
 }
+/** The invoice plugin's own item-meta printer (a stand-in: records what it was asked for). */
+function wpo_ips_display_item_meta( $item, array $args = [] ) {
+    if ( ! empty( $GLOBALS['fh_meta_throw'] ) ) {
+        throw new \RuntimeException( 'meta failed' );
+    }
+    $GLOBALS['fh_meta_shown'][] = [ (int) $item->get_id(), $args['echo'] ?? true ];
+    return '<ul class="wc-item-meta"><li>Size: Medium</li></ul>';
+}
 class FH_P_Item {
     public $id;
     public $name;
@@ -1221,6 +1229,22 @@ check( 'a box whose combined order has no copy of a fish line marked N/A (the th
 $left450 = $C::packing_copy_items( $copy_items( $box450 ), $box450, 'invoice' );
 $note450 = fh_capture( function () use ( $C, $box450 ) { $C::packing_copy_note( 'invoice', $box450 ); } );
 check( '... and the N/A line is taken from its own order and listed in its place with "(not in this box)"; nothing named under the totals', [ 'Yellow Tang', 'Firefish', 'Bicolor Blenny (not in this box)' ] === $listed( $left450 ) && false === strpos( $note450, 'Not in this box' ), json_encode( $listed( $left450 ) ) . $note450 );
+// Staff marks a line N/A AFTER the box was made: the combined order still holds its copy (the theme never
+// copies _fishotel_line_status), so the note must be read on the customer's own line.
+$GLOBALS['fh_orders'][454] = fh_box( 454, [ 451, 452 ], $thu );
+$left454 = $C::packing_copy_items( $copy_items( $GLOBALS['fh_orders'][454] ), $GLOBALS['fh_orders'][454], 'invoice' );
+check( 'a line marked N/A after the box was made (its copy is still on the combined order): listed once, with "(not in this box)" read from the customer\'s own line', [ 'Yellow Tang', 'Firefish', 'Bicolor Blenny (not in this box)' ] === $listed( $left454 ), json_encode( $listed( $left454 ) ) );
+unset( $GLOBALS['fh_orders'][454] );
+// A line taken from its own order shows its details (a gift card's choice, its recipient) as the plugin
+// prints a copied line's: wpo_ips_display_item_meta() on that line.
+$GLOBALS['fh_meta_shown'] = [];
+$left450m = $C::packing_copy_items( $copy_items( $box450 ), $box450, 'invoice' );
+$from_own = array_values( $left450m )[2] ?? [];
+check( 'a line taken from its own order carries its details as the invoice plugin prints them for any line (wpo_ips_display_item_meta, echo off)', '<ul class="wc-item-meta"><li>Size: Medium</li></ul>' === ( $from_own['meta'] ?? null ) && [ [ 2, false ] ] === $GLOBALS['fh_meta_shown'], json_encode( [ $from_own['meta'] ?? null, $GLOBALS['fh_meta_shown'] ] ) );
+$GLOBALS['fh_meta_throw'] = true;
+$left450t = $C::packing_copy_items( $copy_items( $box450 ), $box450, 'invoice' );
+check( '... and when the plugin\'s function fails on it, the line is still listed, without details', 'Bicolor Blenny (not in this box)' === $listed( $left450t )[2] && '' === ( array_values( $left450t )[2]['meta'] ?? null ) );
+$GLOBALS['fh_meta_throw'] = false;
 $GLOBALS['fh_orders'][453] = fh_box( 453, [ 451, 452 ], $thu, [ '452:1' ] );
 check( '... while a missing fish that does go in the box is still a mismatch', 'lines' === $C::box_invoice_problem( $GLOBALS['fh_orders'][453], [ $GLOBALS['fh_orders'][451], $GLOBALS['fh_orders'][452] ] )['reason'] );
 unset( $GLOBALS['fh_orders'][450], $GLOBALS['fh_orders'][451], $GLOBALS['fh_orders'][452], $GLOBALS['fh_orders'][453] );
