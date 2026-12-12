@@ -60,7 +60,10 @@
  *   processing, on-hold or fulfillment (filter: fishotel_delivery_rules_count_statuses),
  *   excluding orders that have been combined into a fulfillment (meta
  *   _fishotel_fulfilled_by_order non-empty) so a combined box counts once — the
- *   fulfillment wrapper carries the date and is counted instead.
+ *   fulfillment wrapper carries the date and is counted instead. The limit is a
+ *   number of BOXES: an order that joined the customer's open order or box
+ *   (_fishotel_piggyback_of, set by the theme) but is not combined with it yet
+ *   counts nothing while that order or box is counted on the same day.
  *
  *   Pending (unpaid) orders NO LONGER count. The old checkout counted wc-pending,
  *   which meant abandoned and failed checkouts — orders that never ship — held
@@ -124,6 +127,10 @@ class FisHotel_Delivery_Rules {
 
     const META_DELIVERY_DATE = '_fishotel_shipping_date';
     const META_FULFILLED_BY  = '_fishotel_fulfilled_by_order';
+    /** The theme marks an order that joined a customer's open order or box with that order's id. */
+    const META_RIDES_WITH    = '_fishotel_piggyback_of';
+    /** Set by the theme when an order marked as joining a box was then NOT put in it: it ships in a box of its own. */
+    const META_NOT_BOXED     = '_fishotel_not_boxed_noted';
 
     const CODE_OK          = 'ok';
     const CODE_INVALID     = 'invalid';
@@ -137,31 +144,31 @@ class FisHotel_Delivery_Rules {
     const LABEL_LONG  = 'l, F j, Y';
 
     /*
-     * ── THE NOTICE FOR LIVE FISH (10.41) — the one place this rule lives ──
+     * ── NEVER THE SAME DAY (10.41) — the one place this rule lives ──
      *
-     * Every order that holds a live fish needs FISH_NOTICE_HOURS of notice
-     * before its box ships, counted back from FISH_NOTICE_SHIP_DAY_TIME on the
-     * SHIP day, in the shop's time zone. A box ships the day before its
-     * delivery day; a local pickup's day is its own ship day. An order placed
-     * at moment T may ship on day S only when T is at most "S at that time,
-     * minus that many hours" (24 real hours: on a daylight-saving day that is
-     * 23:00 or 01:00 the day before, never a wall-clock guess).
+     * An order placed at moment T may ship in a box on ship day S only when T
+     * is BEFORE S at FISH_NOTICE_SHIP_DAY_TIME minus FISH_NOTICE_HOURS, in the
+     * shop's time zone. The default (0 hours before 00:00) means: an order
+     * ships the day after it is placed at the earliest, never the day it is
+     * placed — the fish need a day to be prepared. A box ships the day before
+     * its delivery day; a local pickup's day is its own ship day. Hours are
+     * real hours (on a daylight-saving day 24 hours before 00:00 is 23:00 or
+     * 01:00 the day before, never a wall-clock guess).
      *
      * This holds for a brand-new order (the ordinary list of delivery and
      * pickup days, the checkout's validators, the pay page's list) and for an
      * order that would join the customer's open order or combined box (the
      * theme asks fishotel_delivery_day_open_to() before it offers, charges $0
      * for, saves or combines into a box). An order with no live fish is held
-     * to the start of the ship day only: a box is closed to every order from
-     * 00:00 on its ship day.
+     * to the same start of the ship day; the two filters below only ever
+     * make the rule stricter, and only for orders with live fish.
      *
-     * Changing the two numbers (one filter each, e.g. in a small mu-plugin):
+     * A stricter notice for live fish (one filter each, e.g. in a small mu-plugin):
      *   add_filter( 'fishotel_fish_notice_hours', function () { return 24; } );
      *   add_filter( 'fishotel_fish_notice_ship_day_time', function () { return '09:00'; } );
-     * = "24 hours before 9:00 am on the ship day". The default is the safest
-     * reading: 24 hours before the START of the ship day (00:00).
+     * = "placed before 9:00 am the day before the ship day".
      */
-    const FISH_NOTICE_HOURS         = 24;
+    const FISH_NOTICE_HOURS         = 0;
     const FISH_NOTICE_SHIP_DAY_TIME = '00:00';
 
     /** What counts as a live fish in the cart or on an order: a product in one of these categories (or its parent). */
@@ -185,7 +192,7 @@ class FisHotel_Delivery_Rules {
     private $booked = [];
     /** @var string 'delivery' or 'pickup' (10.39): only the sentences differ */
     private $kind = 'delivery';
-    /** @var bool true = the list is for an order with live fish: the notice above applies (from_options() sets it) */
+    /** @var bool true = the list is for an order with live fish: the rule above applies (from_options() sets it) */
     private $fish_notice = false;
 
     /** @var callable|null fn(): DateTimeInterface — "now" for every instance when set (tests) */
@@ -519,13 +526,7 @@ class FisHotel_Delivery_Rules {
             $earliest = $this->earliest_with_notice( $now );
             return $this->reason(
                 self::CODE_TOO_SOON,
-                sprintf(
-                    $pickup
-                        ? 'Pickups with live fish need %d hours of notice — the earliest pickup day you can choose is %s.'
-                        : 'Orders with live fish need %d hours of notice before the box ships — the earliest delivery day you can choose is %s.',
-                    self::fish_notice_hours(),
-                    $earliest->format( self::LABEL_LONG )
-                )
+                self::fish_notice_sentence( $pickup, $earliest->format( self::LABEL_LONG ) )
             );
         }
         if ( $days_out > $this->max_ahead ) {
@@ -628,10 +629,10 @@ class FisHotel_Delivery_Rules {
     }
 
     /* ─────────────────────────────────────────────
-     *  The notice for live fish (see FISH_NOTICE_HOURS)
+     *  Never the same day (see FISH_NOTICE_HOURS)
      * ───────────────────────────────────────────── */
 
-    /** The notice in hours (filter fishotel_fish_notice_hours; junk = 24, below 0 = 0). */
+    /** The notice in hours (filter fishotel_fish_notice_hours; junk = the default 0, below 0 = 0). */
     public static function fish_notice_hours() {
         $h = function_exists( 'apply_filters' ) ? apply_filters( 'fishotel_fish_notice_hours', self::FISH_NOTICE_HOURS ) : self::FISH_NOTICE_HOURS;
         return is_numeric( $h ) ? max( 0, (int) $h ) : self::FISH_NOTICE_HOURS;
@@ -656,10 +657,32 @@ class FisHotel_Delivery_Rules {
         return $d->modify( '-1 day' )->format( 'Y-m-d' );
     }
 
+    /** The sentence for a day refused by the rule above: plain words for the default, the hours when a filter set some. */
+    public static function fish_notice_sentence( $pickup, $earliest_label ) {
+        $hours = self::fish_notice_hours();
+        list( $hh, $mm ) = array_map( 'intval', explode( ':', self::fish_notice_ship_day_time() ) );
+        if ( 60 * $hours <= 60 * $hh + $mm ) { // the notice ends on the ship day itself: the plain rule is the one used
+            return sprintf(
+                $pickup
+                    ? 'A pickup with live fish cannot be on the day the order is placed — the earliest pickup day you can choose is %s.'
+                    : 'An order with live fish cannot ship on the day it is placed — the earliest delivery day you can choose is %s.',
+                $earliest_label
+            );
+        }
+        return sprintf(
+            $pickup
+                ? 'Pickups with live fish need %d hours of notice — the earliest pickup day you can choose is %s.'
+                : 'Orders with live fish need %d hours of notice before the box ships — the earliest delivery day you can choose is %s.',
+            $hours,
+            $earliest_label
+        );
+    }
+
     /**
      * The last moment an order may be placed to ship on $ship_ymd, in the shop's
-     * zone (or $tz): with live fish, that day at the ship-day time minus the
-     * notice in hours; without, the last second before the ship day starts.
+     * zone (or $tz): with live fish, the second before "that day at the ship-day
+     * time minus the notice in hours"; without, the last second before the ship
+     * day starts. With the default both are the second before the ship day starts.
      * Null when $ship_ymd is not a day.
      *
      * @return DateTimeImmutable|null
@@ -679,7 +702,9 @@ class FisHotel_Delivery_Rules {
         }
         list( $hh, $mm ) = array_map( 'intval', explode( ':', self::fish_notice_ship_day_time() ) );
         $from = $start->setTime( $hh, $mm, 0 );
-        return ( new DateTimeImmutable( '@' . ( $from->getTimestamp() - 3600 * self::fish_notice_hours() ) ) )->setTimezone( $tz );
+        // A filter may only make it stricter: never later than the start of the ship day.
+        $ts = min( $from->getTimestamp() - 3600 * self::fish_notice_hours(), $start->getTimestamp() ) - 1;
+        return ( new DateTimeImmutable( '@' . $ts ) )->setTimezone( $tz );
     }
 
     /**
@@ -944,6 +969,8 @@ class FisHotel_Delivery_Rules {
             $orders = wc_get_orders( $args );
             remove_filter( 'woocommerce_order_data_store_cpt_get_orders_query', $cpt_passthrough, 10 );
 
+            // id => [ day, in a combined box (the source side), the order it joined ] for every open order with a day.
+            $open = [];
             foreach ( (array) $orders as $order ) {
                 if ( ! is_object( $order ) || ! method_exists( $order, 'get_meta' ) ) {
                     continue;
@@ -953,8 +980,21 @@ class FisHotel_Delivery_Rules {
                 if ( ! self::is_ymd( $date ) ) {
                     continue;
                 }
-                if ( '' !== trim( (string) $order->get_meta( self::META_FULFILLED_BY ) ) ) {
+                $key          = method_exists( $order, 'get_id' ) ? (int) $order->get_id() : 0;
+                $open[ $key > 0 ? $key : -1 - count( $open ) ] = [
+                    $date,
+                    trim( (string) $order->get_meta( self::META_FULFILLED_BY ) ),
+                    (int) $order->get_meta( self::META_RIDES_WITH ),
+                    '1' === (string) $order->get_meta( self::META_NOT_BOXED ),
+                ];
+            }
+            foreach ( $open as $id => $row ) {
+                list( $date, $in_box, $rides_with, $not_boxed ) = $row;
+                if ( '' !== $in_box ) {
                     continue; // combined into a fulfillment — the fulfillment wrapper is counted instead
+                }
+                if ( $rides_with > 0 && $rides_with !== $id && ! $not_boxed && self::joins_counted_box( $rides_with, $date, $open ) ) {
+                    continue; // joined a box that is counted already: no box of its own
                 }
                 $map[ $date ] = ( $map[ $date ] ?? 0 ) + 1;
             }
@@ -963,14 +1003,44 @@ class FisHotel_Delivery_Rules {
         self::$booked_map = $map;
         return $map;
     }
+
+    /**
+     * True when the order an order joined ($host_id, from _fishotel_piggyback_of) is a box
+     * counted on $date: the host itself, open with that day, or the combined box the host
+     * is in (a source in a box keeps no day of its own; the box carries it). Then the order
+     * that joined it goes in that box and adds none. A host that has left, is not open or
+     * ships on another day leaves the order a box of its own, and so does a host that is
+     * itself marked as joining another order. An order the theme then did not put in the
+     * box (_fishotel_not_boxed_noted = '1': staff were told it ships on its own) is never
+     * skipped by the caller.
+     *
+     * @param array<int,array{0:string,1:string,2:int,3:bool}> $open the open orders with a day, by id
+     */
+    private static function joins_counted_box( $host_id, $date, array $open ) {
+        if ( isset( $open[ $host_id ] ) ) {
+            list( $host_date, $host_box, $host_rides ) = $open[ $host_id ];
+            if ( '' === $host_box ) {
+                return $host_date === $date && $host_rides <= 0; // a host that is itself marked as joining another is not relied on
+            }
+            $box_id = (int) $host_box;
+        } else {
+            $host = function_exists( 'wc_get_order' ) ? wc_get_order( $host_id ) : null;
+            if ( ! is_object( $host ) || ! method_exists( $host, 'get_meta' ) || ! method_exists( $host, 'get_status' ) || ! in_array( $host->get_status(), self::count_statuses(), true ) ) {
+                return false;
+            }
+            $box_id = (int) $host->get_meta( self::META_FULFILLED_BY );
+        }
+        return $box_id > 0 && isset( $open[ $box_id ] ) && '' === $open[ $box_id ][1] && $open[ $box_id ][0] === $date;
+    }
 }
 
 if ( ! function_exists( 'fishotel_delivery_day_open_to' ) ) {
     /**
      * For the theme (1.36.0): may a new order still go in a box with this
-     * DELIVERY day? The box ships the day before. $fish = the new order holds
-     * a live fish (24 hours of notice); without fish only the start of the
-     * ship day closes the box. See FisHotel_Delivery_Rules::FISH_NOTICE_HOURS.
+     * DELIVERY day? The box ships the day before, and an order never ships
+     * on the day it is placed: the start of the ship day closes the box.
+     * $fish = the new order holds a live fish (a stricter notice set through
+     * the filters applies to it). See FisHotel_Delivery_Rules::FISH_NOTICE_HOURS.
      *
      * @return bool
      */

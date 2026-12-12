@@ -144,8 +144,8 @@ class FisHotel_Pickup {
 
     /**
      * The pickup rules: a second instance of the delivery rules class, kind = pickup, no daily cap.
-     * $fish = true (10.41): the same list for a cart with a live fish, which also needs the
-     * 24 hours of notice before the pickup day (FisHotel_Delivery_Rules::FISH_NOTICE_HOURS;
+     * $fish = true (10.41): the same list for a cart with a live fish, which can never be
+     * collected on the day it is ordered (FisHotel_Delivery_Rules::FISH_NOTICE_HOURS;
      * the pickup day is the day the fish leave the shop).
      */
     public static function rules( $fresh = false, $fish = false ) {
