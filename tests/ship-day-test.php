@@ -78,6 +78,7 @@ if ( ! function_exists( 'apply_filters' ) ) {
 }
 
 require_once dirname( __DIR__ ) . '/includes/class-ship-day.php';
+require_once dirname( __DIR__ ) . '/includes/class-ship-day-paperwork.php';
 
 $passes   = 0;
 $failures = 0;
@@ -576,6 +577,38 @@ if ( $fh_stubbed ) {
     check( 'EA-fulfilled med line is kind ea (listed, not boxed)', 1 === count( $ea ) && 'ea' === $ea[0]['kind'] && '' === $ea[0]['flag'] && 2 === $ea[0]['qty'], json_encode( $ea ) );
     check( 'EA predicate called with the product id', in_array( [ 15, 0 ], $GLOBALS['fh_sd_ea_calls'] ?? [], true ) );
     check( 'self-mode med (PraziPro) stays dry goods', 'dry' === $back[0]['kind'] );
+    section( 'rows_for_order(): a gift card or another item that is not shipped is never on the pick list (theme 1.36.0 fishotel_line_ships_in_box())' );
+    $GLOBALS['fh_sd_not_shipped'] = [ 16 => true, 17 => true ]; // product id => the theme's rule says "nothing to put in a box"
+    /** Stand-in for the theme's one rule (inc/order-fulfillment/reorder-helpers.php): a gift card / virtual product never goes in a box. */
+    function fishotel_line_ships_in_box( $item ) {
+        $p = $item->get_product();
+        return ! ( is_object( $p ) && ! empty( $GLOBALS['fh_sd_not_shipped'][ (int) $p->get_id() ] ) );
+    }
+    $gift_card = new FH_SD_Product( 16 );
+    $consult   = new FH_SD_Product( 17 );
+    $GLOBALS['fh_sd_terms'][16] = [ 'gift-cards' ];
+    $GLOBALS['fh_sd_terms'][17] = [ 'services' ];
+    $mixed = new FH_SD_Order( 110, 'processing', [ '_fishotel_shipping_date' => '2026-10-13' ], [
+        1 => new FH_SD_Item( 1, 'Hectors Goby', 1, $goby ),
+        2 => new FH_SD_Item( 2, 'Gift Card $50', 1, $gift_card ),
+        3 => new FH_SD_Item( 3, 'PraziPro', 1, $prazi ),
+    ] );
+    $mixed_names = array_column( FisHotel_Ship_Day::rows_for_order( $mixed ), 'name' );
+    check( 'a fish + gift card order: the fish and the dry goods are listed, the gift card is not', [ 'Hectors Goby', 'PraziPro' ] === $mixed_names, json_encode( $mixed_names ) );
+    $only_gc = new FH_SD_Order( 111, 'processing', [ '_fishotel_shipping_date' => '2026-10-13' ], [
+        1 => new FH_SD_Item( 1, 'Gift Card $50', 1, $gift_card ),
+        2 => new FH_SD_Item( 2, 'Video Consult', 1, $consult ),
+    ] );
+    $only_rows = FisHotel_Ship_Day::rows_for_order( $only_gc );
+    check( 'an order of a gift card and a virtual item: nothing to pick', [] === $only_rows, json_encode( $only_rows ) );
+    check( 'its box gets no paperwork: "nothing to ship"', 'nothing_to_ship' === FisHotel_Ship_Day_Paperwork::box_skip( 'processing', [ 'rows' => $only_rows, 'weather' => [] ] ) );
+    $fish_rows = FisHotel_Ship_Day::rows_for_order( new FH_SD_Order( 112, 'processing', [], [ 1 => new FH_SD_Item( 1, 'Itemised Goby', 1, null, [ '_fh_invoice_fish' => '1', '_fh_invoice_title' => 'Invoice for Sam' ] ) ] ) );
+    check( 'an invoice fish line (no product) is still listed', 1 === count( $fish_rows ) && 'fish' === $fish_rows[0]['kind'], json_encode( $fish_rows ) );
+    $GLOBALS['fh_sd_not_shipped'] = [ 10 => true ]; // even if the theme ever said a fish product is not shipped …
+    $fish_kept = array_column( FisHotel_Ship_Day::rows_for_order( $mixed ), 'name' );
+    check( '… a fish line is never dropped by it: only dry-goods lines are', in_array( 'Hectors Goby', $fish_kept, true ), json_encode( $fish_kept ) );
+    $GLOBALS['fh_sd_not_shipped'] = [];
+
     $order_totals = FisHotel_Ship_Day::totals( [ [ 'rows' => $rows, 'weather' => [] ] ] );
     check( 'totals: dry excludes the EA row (PraziPro 1 + sticker 1 = 2, not 4)', 2 === $order_totals['dry'], (string) $order_totals['dry'] );
     check( 'totals: batch-invoice fish counted as fish (goby 2 + partial 1 + invoice 2+4 + variation 1 + 2 invoice check rows + batch goby 2 = 14)', 14 === $order_totals['fish'], (string) $order_totals['fish'] );

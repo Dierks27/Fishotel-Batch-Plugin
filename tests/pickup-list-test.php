@@ -91,6 +91,7 @@ $plan = FisHotel_Ship_Day_Paperwork::pickup_plan( '2026-12-01' );
 same( 'a pickups plan', 'pickups', $plan['kind'] );
 same( 'paid pickups of the day, oldest first, each once (not the unpaid one)', [ 2003, 2004 ], $plan['orders'] );
 same( 'one box per order, its invoice from the invoice plugin\'s own link', 'https://shop.test/wp-admin/admin-ajax.php?action=generate_wpo_wcpdf&document_type=invoice&order_ids=2003', $plan['boxes'][0]['invoices'][0]['url'] );
+check( 'a pickup keeps its own invoice, unmarked: the day\'s paperwork marks only its own links as the packing copy (10.42)', 1 === count( $plan['boxes'][0]['invoices'] ) && 2003 === $plan['boxes'][0]['invoices'][0]['order_id'] && false === strpos( $plan['boxes'][0]['invoices'][0]['url'], 'fishotel_box_copy' ) );
 same( 'the acclimation sheet (the day\'s paperwork gives one per box)', 'https://shop.test/wp-content/uploads/acclimation.pdf', $plan['acclimation']['url'] );
 same( 'no shipping label, no label printer file', [ null, '' ], [ $plan['labels'], $plan['files']['rx'] ] );
 same( 'no product sheets and no pick list pages', [ [], null ], [ (array) $plan['sheets'], $plan['pages'] ] );

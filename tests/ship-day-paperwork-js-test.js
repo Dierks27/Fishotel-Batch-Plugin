@@ -217,6 +217,29 @@ async function main() {
     check('an error page instead of a PDF: a warning quoting it', out.warnings.some(function (w) { return /^Order #101: the invoice plugin did not return a PDF \("You do not have sufficient permissions/.test(w); }), JSON.stringify(out.warnings));
     check('a request that fails: a warning', out.warnings.some(function (w) { return /^Order #102: its invoice could not be fetched or read/.test(w); }));
 
+    section('a box\'s own invoices that are only MADE (the combined invoice prints instead): fetched, never put in the file');
+    var pm = basePlan();
+    pm.boxes[2].invoices = [{ order_id: 104, number: '104', url: 'inv/201' }];
+    pm.boxes[2].make = [{ order_id: 201, number: '201', url: 'inv/203' }, { order_id: 203, number: '203', url: 'inv/gone' }];
+    fetched.length = 0;
+    out = await paper.makeFiles(pm, io, L);
+    b = await L.PDFDocument.load(out.brother);
+    check('the Brother file holds the printed invoices only', JSON.stringify(b.getPages().map(nameOf).slice(0, 7)) === JSON.stringify(['inv101', 'acc', 'inv102', 'inv102', 'acc', 'inv201', 'acc']), JSON.stringify(b.getPages().map(nameOf)));
+    check('each made-only invoice is fetched once, after the box\'s printed one', JSON.stringify(fetched.filter(function (u) { return u.indexOf('inv/') === 0; })) === JSON.stringify(['inv/101', 'inv/102', 'inv/201', 'inv/203', 'inv/gone']), JSON.stringify(fetched));
+    check('only printed invoices count as included', JSON.stringify(out.included) === JSON.stringify([101, 102, 104]), JSON.stringify(out.included));
+    check('one that cannot be made: a plain warning, the files still made', out.warnings.some(function (w) { return w === 'Order #203: its own invoice (for the customer’s account) could not be made — open the order and use the invoice button once.'; }) && out.brother !== null, JSON.stringify(out.warnings));
+
+    section('an order of only gift cards (10.42): no box, its own invoice only MADE from the plan\'s own list');
+    var outBase = await paper.makeFiles(basePlan(), io, L);
+    var bBase = await L.PDFDocument.load(outBase.brother);
+    var pg = basePlan();
+    pg.make = [{ order_id: 395, number: '395', url: 'inv/made-only-395' }];
+    fetched.length = 0;
+    out = await paper.makeFiles(pg, io, L);
+    b = await L.PDFDocument.load(out.brother);
+    check('the files are the same as without it (nothing added)', b.getPageCount() === bBase.getPageCount() && JSON.stringify(out.included) === JSON.stringify(outBase.included), JSON.stringify([out.included, outBase.included]));
+    check('its invoice is fetched once', fetched.filter(function (u) { return u === 'inv/made-only-395'; }).length === 1, JSON.stringify(fetched));
+
     section('missing settings files and the invoice plugin absent');
     var p3 = basePlan();
     p3.acclimation = null;
@@ -283,6 +306,65 @@ async function main() {
         check('a run not kept whole still wraps word by word (every other cell as before)', JSON.stringify(loose) === JSON.stringify(['Building|300,|Tank', '311']), JSON.stringify(loose));
         var wide = texts(paper.layoutRuns(kit, [{ t: 'Tank not known (1)', s: 'tag', k: 1 }], kit.styles.tag.font.widthOfTextAtSize('Tank not', 8.25)));
         check('a kept run wider than the whole cell still wraps rather than run off the page', wide.length > 1, JSON.stringify(wide));
+        // 10.41: the tank stands on its own line under the fish and its bag; building and tank are ONE kept run.
+        var cell = kit.styles.n.font.widthOfTextAtSize('Sample Hawkfish', 9) + kit.styles.tagb.font.widthOfTextAtSize('Bag: Medium bag', 8.25) + 30;
+        var line = texts(paper.layoutRuns(kit, [{ t: 'Sample Hawkfish', s: 'n' }, { t: 'Bag: Medium bag', s: 'bag' }, { br: 1 }, { t: 'Building 300, Tank 321', s: 'tagb', k: 1 }, { br: 1 }, { t: 'from Sample Invoice', s: 'sub' }], cell));
+        check('fish and bag on the first line, "Building 300, Tank 321" whole on the next, "from" under it', JSON.stringify(line) === JSON.stringify(['Sample|Hawkfish|Bag: Medium bag', 'Building 300, Tank 321', 'from|Sample|Invoice']), JSON.stringify(line));
+        var two = texts(paper.layoutRuns(kit, [{ t: 'Sample Goby', s: 'n' }, { br: 1 }, { t: 'Building 300, Tank 321 (2)', s: 'tagb', k: 1 }, { t: '· Building 300, Tank 322 (1)', s: 'tagb', k: 1 }], kit.styles.tagb.font.widthOfTextAtSize('Building 300, Tank 321 (2) · Building', 8.25)));
+        check('two tanks that do not fit on one line wrap only between the tanks, the dot with the second', JSON.stringify(two) === JSON.stringify(['Sample|Goby', 'Building 300, Tank 321 (2)', '· Building 300, Tank 322 (1)']), JSON.stringify(two));
+    }
+
+    section('the pick list in tank order (10.41): a heading row per tank, the help line');
+    check('pickTableRows() and drawPickList() are there', typeof paper.pickTableRows === 'function' && typeof paper.drawPickList === 'function');
+    if (typeof paper.pickTableRows === 'function' && typeof paper.drawPickList === 'function') {
+        var headRuns = [{ t: 'Building 100, Tank 121', s: 'b' }, { t: '· 2 fish', s: 'n' }];
+        var mapped = paper.pickTableRows({ rows: [{ head: headRuns }, pickRow(false, 2, 'Firefish Test', 'Order #703')] });
+        check('a heading: one cell across the whole table, grey, a rule above, no tick box, kept with the next row', mapped.length === 2 && mapped[0].span === true && mapped[0].checkbox === false && mapped[0].fill === '#eeeeee' && mapped[0].topRule === true && mapped[0].keepNext === true && JSON.stringify(mapped[0].cells) === JSON.stringify([headRuns]), JSON.stringify(mapped[0]));
+        check('a fish row: as before (five cells, its tick box)', mapped[1].cells.length === 5 && mapped[1].checkbox === true && mapped[1].topRule === false && !mapped[1].span);
+        var plain = paper.pickTableRows({ rows: [pickRow(true, 1, 'Yellow Tang', 'Order #102')] });
+        check('a list by order: rows exactly as before', plain.length === 1 && plain[0].checkbox === true && plain[0].topRule === true && plain[0].minHeight === 10.5 && !plain[0].span && !plain[0].keepNext);
+        var spyDoc = async function () {
+            var doc = await L.PDFDocument.create();
+            var kit = await paper.makeKit(L, doc);
+            var log = [];
+            var add = doc.addPage.bind(doc);
+            doc.addPage = function (size) {
+                var pg = add(size);
+                var n = doc.getPageCount();
+                var dt = pg.drawText.bind(pg);
+                pg.drawText = function (t, o) { log.push({ t: t, page: n, y: o.y }); return dt(t, o); };
+                return pg;
+            };
+            return { kit: kit, log: log, doc: doc };
+        };
+        var one = await spyDoc();
+        paper.drawPickList(one.kit, Object.assign(pages([{ head: headRuns }, pickRow(false, 2, 'Firefish Test', 'Order #703')]).pick, { help: 'In the order you walk the tanks, the same as Pull today.' }));
+        var said = one.log.map(function (e) { return e.t; });
+        var at = function (t) { return said.indexOf(t); };
+        // drawText is called word by word.
+        check('the help line is drawn under the date line, above the table', at('walk') > at('orders') && at('walk') < at('Qty') && at('orders') >= 0, JSON.stringify(said.slice(0, 40)));
+        check('the heading is drawn under the table header: the tank name, then the count, then its fish', at('Building') > at('Destination') && said.indexOf('fish', at('Building')) > at('121') && at('Firefish') > said.indexOf('fish', at('Building')), JSON.stringify(said));
+        var none = await spyDoc();
+        paper.drawPickList(none.kit, pages([pickRow(true, 1, 'Yellow Tang', 'Order #102')]).pick);
+        check('no help: nothing drawn between the date line and the table (as before)', none.log.map(function (e) { return e.t; }).indexOf('In') === -1);
+        // Wherever a heading falls, it never stands alone at the foot of a page: its first fish is on the same page.
+        var alone = [];
+        for (var fill = 20; fill <= 45; fill++) {
+            var rows = [];
+            for (var k = 0; k < fill; k++) {
+                rows.push(pickRow(false, 1, 'Filler' + k, ''));
+            }
+            rows.push({ head: [{ t: 'HEADZ', s: 'b' }] });
+            rows.push(pickRow(false, 1, 'FIRSTZ', ''));
+            var sp = await spyDoc();
+            paper.drawPickList(sp.kit, pages(rows).pick);
+            var h = sp.log.filter(function (e) { return e.t === 'HEADZ'; })[0];
+            var f = sp.log.filter(function (e) { return e.t === 'FIRSTZ'; })[0];
+            if (!h || !f || h.page !== f.page) {
+                alone.push(fill);
+            }
+        }
+        check('a heading is never left alone at the foot of a page (20 to 45 rows before it)', alone.length === 0, JSON.stringify(alone));
     }
 
     if (process.argv[2]) {

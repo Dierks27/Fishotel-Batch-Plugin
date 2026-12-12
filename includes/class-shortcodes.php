@@ -2997,7 +2997,7 @@ trait FisHotel_Shortcodes {
                 $flight_number = 'FHI-' . $origin_code_arr . $route_num_arr;
 
                 $customs_stamp = 'QUARANTINE HOLD';
-                if ( $qt_days_left <= 0 && $arrival_date ) $customs_stamp = 'RELEASED';
+                if ( $qt_days_left <= 0 && $arrival_date ) $customs_stamp = 'FINISHED QT';
                 $passenger_name = $uid ? strtoupper( wp_get_current_user()->display_name ) : '';
                 $customs_tank = '—';
                 if ( $uid && ! empty( $my_items ) ) {
@@ -3793,7 +3793,7 @@ trait FisHotel_Shortcodes {
                                             <span class="fhf-stamp fhf-stamp-yourturn"><?php echo $badge_label; ?></span>
                                             <input type="number" class="fhf-qty-input" value="<?php echo $default_qty; ?>" min="1" max="<?php echo intval( $ms['requested_qty'] ); ?>" data-fish="<?php echo intval( $ms['fish_id'] ); ?>">
                                             <button type="button" class="fhf-btn-keep" onclick="fhvAccept(this)">Keep It</button>
-                                            <button type="button" class="fhf-btn-release" onclick="fhvPass(this)">Release</button>
+                                            <button type="button" class="fhf-btn-release" onclick="fhvPass(this)">Pass</button>
                                         </div>
                                         <div class="fhf-error"></div>
                                         <?php

@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.40.2 - Ship Day's "Print the day's paperwork": an invoice split into one line per fish at checkout no longer gets an invoice product sheet on the RX106HD, nor does a leftover "Invoice" line for that invoice on the same order (its paper invoice already lists every fish); an invoice kept as one line (found by its name or its "invoices" category) still gets its sheet; labels, acclimation sheets and weather page unchanged; the printed pick list (page and PDF) prints the tank beside each fish when FisHotel Tools knows it — "Tank 121", "Tank 121 (2) · Tank 204 (1)", the building only when there is more than one, "Tank not known" in grey for a fish with no known tank, never for goods; after a refund the tank is the one the Clean Room's Pull today names; the legend says where to fix "Tank not known" (Clean Room, To do tab, Pull today, "It is in a tank already"); on a phone and in the PDF a tank never splits from its number and the dot between two tanks never stands alone; without FisHotel Tools 0.46.28.1 the list is as before
- * Version:           10.40.2
+ * Description:       v10.42 - Day's paperwork: one invoice per combined box with the orders' real totals, none for an order with nothing to pack; printed copy lists gift cards with (check your e-mail). With 10.41: a fish order never ships the day it is placed, the daily limit counts boxes, pick list in tank order
+ * Version:           10.42
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
  */
@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'FISHOTEL_VERSION', '10.40.2' );
+define( 'FISHOTEL_VERSION', '10.42' );
 define( 'FISHOTEL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FISHOTEL_PLUGIN_FILE', __FILE__ );
 
@@ -339,6 +339,13 @@ class FisHotel_Batch_Manager {
         add_action( 'wp_ajax_fishotel_ship_day_paperwork',     [$this, 'ajax_ship_day_paperwork'] ); // the day's paperwork: the plan (10.35)
         add_action( 'wp_ajax_fishotel_pickup_paperwork',       [$this, 'ajax_pickup_paperwork'] );      // local pickups' invoices: the plan (10.39)
         add_action( 'wp_ajax_fishotel_pickup_paperwork_done',  [$this, 'ajax_pickup_paperwork_done'] ); // ... the "printed" tick (10.39)
+        // The day's paperwork prints the invoice's PACKING copy (10.42): only a request carrying
+        // ?fishotel_box_copy=1 from someone who may run the paperwork leaves gift cards and
+        // supplier-shipped lines off; e-mails and My Account are never touched.
+        add_filter( 'wpo_wcpdf_order_items_data', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_items' ], 20, 3 );
+        add_action( 'wpo_wcpdf_after_order_details', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_note' ], 10, 2 );
+        // 10.42.1: the packing copy of a combined order's invoice shows what was paid for the orders in the box.
+        add_filter( 'wpo_wcpdf_woocommerce_totals', [ 'FisHotel_Ship_Day_Paperwork', 'packing_copy_totals' ], 30, 2 );
 
         add_action( 'woocommerce_after_checkout_form', [$this, 'add_return_to_fish_button'] );
         add_action( 'woocommerce_thankyou', [$this, 'add_return_to_fish_button'] );

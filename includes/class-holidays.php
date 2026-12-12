@@ -524,7 +524,7 @@ class FisHotel_Holidays {
         $today = self::today();
         $ahead = self::look_ahead();
         $h  = '<hr style="border-color:#444;margin:20px 0;">';
-        $h .= '<h3 style="color:#2986cc;margin:0 0 6px;font-size:1em;text-transform:uppercase;letter-spacing:1px;">&#127876; Holidays</h3>';
+        $h .= '<h3 id="fishotel-holidays" style="color:#2986cc;margin:0 0 6px;font-size:1em;text-transform:uppercase;letter-spacing:1px;">&#127876; Holidays</h3>'; // id: the Misc "Where is it?" box links here (10.41)
         $h .= '<input type="hidden" name="holidays_present" value="1">';
         $h .= '<p style="color:#aaa;font-size:12px;margin:0 0 10px;">Closed days come back every year by themselves; nobody types dates. A ticked holiday is not offered for delivery or for pickup.</p>';
         $h .= '<label style="color:#ddd;font-size:13px;display:flex;align-items:center;gap:6px;margin-bottom:10px;font-weight:700;"><input type="checkbox" name="holidays_enabled" value="1"' . ( $s['enabled'] ? ' checked' : '' ) . '> Close on these holidays</label>';

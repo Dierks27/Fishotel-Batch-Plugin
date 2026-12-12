@@ -358,8 +358,8 @@ check( 'the test\'s Sunday really breaks a rule', FisHotel_Delivery_Rules::CODE_
 
 // A good day: the calendar posts YYYY-MM-DD and exactly that is stored.
 $order = new FH_US_Order();
-$save( $order, '2026-12-01' );
-same( 'a picked day is stored exactly as the calendar posts it', '2026-12-01', $order->meta['_fishotel_shipping_date'] ?? null );
+$save( $order, '2026-12-08' );
+same( 'a picked day is stored exactly as the calendar posts it', '2026-12-08', $order->meta['_fishotel_shipping_date'] ?? null );
 same( 'no note for a day that breaks no rule', [], $order->notes );
 
 // A day that breaks a rule: still stored year-first, the note a person reads is month-day-year.
@@ -399,9 +399,9 @@ $save( $fresh, '9999-12-31' );
 check( 'nor on an order that had no date', ! array_key_exists( '_fishotel_shipping_date', $fresh->meta ) && 1 === count( $fresh->notes ) );
 
 // Something that is not a calendar value is still not saved (unchanged), and nothing is guessed.
-$order->meta['_fishotel_shipping_date'] = '2026-12-01';
+$order->meta['_fishotel_shipping_date'] = '2026-12-08';
 $save( $order, '12-02-26' );
-same( 'text that is not a calendar value leaves the stored date alone', '2026-12-01', $order->meta['_fishotel_shipping_date'] );
+same( 'text that is not a calendar value leaves the stored date alone', '2026-12-08', $order->meta['_fishotel_shipping_date'] );
 
 // A stored value that is not a date: drawn as stored, never as an invented date.
 $odd = new FH_US_Order();

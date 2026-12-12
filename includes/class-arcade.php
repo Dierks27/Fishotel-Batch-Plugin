@@ -3822,7 +3822,7 @@ class FisHotel_Arcade {
             'fishotel-batch-hq',
             'Arcade',
             'Arcade',
-            'read',
+            'manage_options', // 10.41: was 'read', which gave a Shop Manager a Group Orders menu holding only Arcade
             'fishotel-arcade',
             [ $this, 'render_arcade_admin_page' ]
         );

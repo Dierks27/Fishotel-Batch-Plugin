@@ -438,41 +438,9 @@ trait FisHotel_WooCommerce {
      * ───────────────────────────────────────────── */
 
     private function fishotel_cart_contains_fish() {
-        if ( ! WC()->cart ) return false;
-
-        $fish_cats = [ 'quarantined-fish', 'inverts', 'invoices' ];
-
-        foreach ( WC()->cart->get_cart() as $cart_item ) {
-
-            // 1. Check the primary product_id (works for normal cart items)
-            if ( has_term( $fish_cats, 'product_cat', $cart_item['product_id'] ) ) {
-                return true;
-            }
-
-            // 2. Check variation parent (variable products)
-            if ( ! empty( $cart_item['variation_id'] ) ) {
-                $parent_id = wp_get_post_parent_id( $cart_item['variation_id'] );
-                if ( $parent_id && has_term( $fish_cats, 'product_cat', $parent_id ) ) {
-                    return true;
-                }
-            }
-
-            // 3. Check the WC_Product object — WooCommerce always populates $item['data'],
-            //    even for bundle child items. This catches bundle plugins where product_id
-            //    points to the bundle wrapper instead of the actual fish product.
-            $product = $cart_item['data'] ?? null;
-            if ( $product instanceof WC_Product ) {
-                if ( has_term( $fish_cats, 'product_cat', $product->get_id() ) ) {
-                    return true;
-                }
-                $parent_id = $product->get_parent_id();
-                if ( $parent_id && has_term( $fish_cats, 'product_cat', $parent_id ) ) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        // One answer for "does this cart hold a live fish" (10.41): the same
+        // categories decide the delivery-day field and the fish rule (never the same day).
+        return FisHotel_Delivery_Rules::cart_holds_fish();
     }
 
     /**
@@ -481,32 +449,7 @@ trait FisHotel_WooCommerce {
      * the order was created (checkout, REST API, bundle plugin, admin).
      */
     private function fishotel_order_contains_fish( $order ) {
-        $fish_cats = [ 'quarantined-fish', 'inverts', 'invoices' ];
-
-        foreach ( $order->get_items() as $item ) {
-            $product_id = $item->get_product_id();
-            if ( $product_id && has_term( $fish_cats, 'product_cat', $product_id ) ) {
-                return true;
-            }
-
-            $variation_id = $item->get_variation_id();
-            if ( $variation_id ) {
-                $parent_id = wp_get_post_parent_id( $variation_id );
-                if ( $parent_id && has_term( $fish_cats, 'product_cat', $parent_id ) ) {
-                    return true;
-                }
-            }
-
-            $product = $item->get_product();
-            if ( $product ) {
-                $parent_id = $product->get_parent_id();
-                if ( $parent_id && has_term( $fish_cats, 'product_cat', $parent_id ) ) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return FisHotel_Delivery_Rules::order_holds_fish( $order );
     }
 
     /**
@@ -1122,7 +1065,11 @@ trait FisHotel_WooCommerce {
                     $order->update_meta_data( FisHotel_Pay_Day::META_STAFF, $date );
                 }
                 FisHotel_Order_Meta::update( $order, '_fishotel_shipping_date', $date ); // one save
-                $why = fishotel_delivery_rules()->why_not( $date, null, false );
+                $rules = fishotel_delivery_rules();
+                if ( ! FisHotel_Delivery_Rules::order_holds_fish( $order ) ) {
+                    $rules = $rules->without_fish_notice(); // the fish sentence is for live fish only
+                }
+                $why = $rules->why_not( $date, null, false );
                 if ( FisHotel_Delivery_Rules::CODE_OK !== $why['code'] ) {
                     $order->add_order_note(
                         'FISHOTEL NOTICE (admin override): delivery date set to ' . FisHotel_US_Dates::show( $date ) . ', which breaks a delivery rule — '

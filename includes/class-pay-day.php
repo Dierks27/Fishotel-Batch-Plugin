@@ -24,7 +24,7 @@
  *   address (theme 1.34.1), and the  FisHotel_Fulfillment::day_for_next_order()),
  *   shop's notice still allows       because it is packed with them once paid.
  *   their day                        A day the delivery rules would not offer
- *                                    today (their box leaves today or tomorrow)
+ *                                    today (their box leaves today)
  *                                    is never promised: the customer picks.
  *
  * Left alone: an order with no saved delivery day (dry goods), a group-order
@@ -155,7 +155,7 @@ class FisHotel_Pay_Day {
      * share, and that box keeps this day. '' when the theme has no such
      * answer, combining is switched off, there is no such order, or the
      * delivery rules would not offer that day today (it has passed, it is
-     * inside the notice — the box leaves today or tomorrow —, blocked, or a
+     * inside the notice — the box leaves today —, blocked, or a
      * closed weekday): a day the shop cannot keep is never promised. A day
      * that is only fully booked is taken: the order goes in a box that is
      * already counted. Only ever asked for the logged-in customer's own order.
@@ -337,7 +337,9 @@ class FisHotel_Pay_Day {
         if ( self::PASSED === $state['ask'] ) {
             $was = 'The date saved before, ' . FisHotel_US_Dates::show( $old ) . ', had passed.';
         } elseif ( self::GONE === $state['ask'] ) {
-            $was = 'The date saved before, ' . FisHotel_US_Dates::show( $old ) . ', was no longer a day we deliver on.';
+            $why = function_exists( 'fishotel_delivery_rules' ) ? fishotel_delivery_rules()->why_not( $old, null, false ) : [ 'code' => '' ];
+            $was = 'The date saved before, ' . FisHotel_US_Dates::show( $old )
+                . ( FisHotel_Delivery_Rules::CODE_TOO_SOON === ( $why['code'] ?? '' ) ? ', was too soon to ship on.' : ', was no longer a day we deliver on.' );
         }
         $note = $joined
             ? 'FISHOTEL NOTICE (pay page): delivery date set to ' . FisHotel_US_Dates::show( $new ) . ', the day of the customer\'s other open order to the same address. ' . $was
