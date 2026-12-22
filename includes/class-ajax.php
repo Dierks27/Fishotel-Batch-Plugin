@@ -242,21 +242,8 @@ trait FisHotel_Ajax {
         $deposit_refunded = false;
         if ( empty( $items ) ) {
             $batch_name = get_post_meta( $request_id, '_batch_name', true );
-            $paid       = $this->get_paid_deposits( $user_id );
-            $key        = sanitize_title( $batch_name );
-            // Refund the amount that was actually deducted (recorded in _fishotel_paid_deposits at
-            // submit time), not the currently configured batch deposit, which may have changed since.
-            // When there is no record or the recorded amount is 0 (manual mark-paid) we fall back to
-            // the configured amount so that existing behaviour for those cases is unchanged.
-            $recorded_amount = isset( $paid[ $key ]['amount'] ) ? (float) $paid[ $key ]['amount'] : 0.0;
-            $deposit_amount  = $recorded_amount > 0 ? $recorded_amount : $this->get_deposit_amount( $batch_name );
-            $this->update_user_deposit_balance( $user_id, $deposit_amount );
-
-            if ( isset( $paid[$key] ) ) unset( $paid[$key] );
-            update_user_meta( $user_id, '_fishotel_paid_deposits', $paid );
-
             wp_delete_post( $request_id, true );
-            $deposit_refunded = true;
+            $deposit_refunded = $this->return_deposit_when_last_request_empties( $user_id, $batch_name );
         } else {
             update_post_meta( $request_id, '_cart_items', wp_json_encode( $items ) );
             $new_total = array_reduce( $items, fn( $carry, $it ) => $carry + ( $it['price'] * $it['qty'] ), 0 );
@@ -296,20 +283,7 @@ trait FisHotel_Ajax {
             update_post_meta( $request_id, '_total', $new_total );
 
             if ( empty( $items ) ) {
-                $user_id    = get_current_user_id();
-                $batch_name = get_post_meta( $request_id, '_batch_name', true );
-                $paid       = $this->get_paid_deposits( $user_id );
-                $key        = sanitize_title( $batch_name );
-                // Same rule as ajax_remove_request_item: refund what was recorded as deducted,
-                // fall back to the configured amount only when no positive record exists.
-                $recorded_amount = isset( $paid[ $key ]['amount'] ) ? (float) $paid[ $key ]['amount'] : 0.0;
-                $deposit_amount  = $recorded_amount > 0 ? $recorded_amount : $this->get_deposit_amount( $batch_name );
-                $this->update_user_deposit_balance( $user_id, $deposit_amount );
-
-                if ( isset( $paid[$key] ) ) unset( $paid[$key] );
-                update_user_meta( $user_id, '_fishotel_paid_deposits', $paid );
-
-                $deposit_refunded = true;
+                $deposit_refunded = $this->return_deposit_when_last_request_empties( get_current_user_id(), get_post_meta( $request_id, '_batch_name', true ) );
             }
         }
 

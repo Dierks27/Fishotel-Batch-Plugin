@@ -67,17 +67,137 @@ trait FisHotel_Helpers {
         return is_array( $paid ) ? $paid : [];
     }
 
-    private function mark_deposit_paid( $user_id, $batch_name, $amount = 0, $order_id = 0, $manual = false ) {
-        $paid = $this->get_paid_deposits( $user_id );
+    /**
+     * Change one user-meta row by comparing it first (10.42.1). $change gets the value as it is
+     * in the database now and answers the new one, or null to leave it. The write is one UPDATE
+     * that only matches while the old value is still there, so of several requests at the same
+     * moment one wins; the others read again and decide again.
+     *
+     * @return bool True when this call wrote its value.
+     */
+    private function change_user_meta_row( $user_id, $meta_key, callable $change ) {
+        global $wpdb;
+        $done = false;
+        for ( $try = 0; $try < 25 && ! $done; $try++ ) {
+            if ( $try ) {
+                usleep( mt_rand( 1000, 8000 ) );
+            }
+            $row = $wpdb->get_row( $wpdb->prepare(
+                "SELECT umeta_id, meta_value FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = %s ORDER BY umeta_id ASC LIMIT 1",
+                $user_id, $meta_key
+            ) );
+            $new = $change( $row ? maybe_unserialize( $row->meta_value ) : '' );
+            if ( null === $new ) {
+                break;
+            }
+            if ( ! $row ) {
+                $done = (bool) add_user_meta( $user_id, $meta_key, wp_slash( $new ), true );
+                continue;
+            }
+            $value = (string) maybe_serialize( $new );
+            $done  = $value === (string) $row->meta_value // nothing to write
+                || 1 === (int) $wpdb->query( $wpdb->prepare(
+                    "UPDATE {$wpdb->usermeta} SET meta_value = %s WHERE umeta_id = %d AND meta_value = %s",
+                    $value, $row->umeta_id, $row->meta_value
+                ) );
+        }
+        wp_cache_delete( $user_id, 'user_meta' ); // the direct UPDATE bypassed WP's meta cache
+        return $done;
+    }
+
+    /** Take the paid record of a batch away. Only the one call that removed it gets it; null = there was none. */
+    private function take_deposit_record( $user_id, $batch_name ) {
+        $key    = sanitize_title( $batch_name );
+        $record = null;
+        $taken  = $this->change_user_meta_row( $user_id, '_fishotel_paid_deposits', function ( $paid ) use ( $key, &$record ) {
+            if ( ! is_array( $paid ) || ! isset( $paid[ $key ] ) ) {
+                return null;
+            }
+            $record = $paid[ $key ];
+            unset( $paid[ $key ] );
+            return $paid;
+        } );
+        return $taken ? $record : null;
+    }
+
+    /** Whether the customer still has a request with fish in it for this batch. */
+    private function has_live_request( $user_id, $batch_name ) {
+        $requests = get_posts( [
+            'post_type'   => 'fish_request',
+            'post_status' => 'any',
+            'meta_key'    => '_customer_id',
+            'meta_value'  => $user_id,
+            'numberposts' => -1,
+        ] );
+        foreach ( $requests as $request ) {
+            $name = (string) get_post_meta( $request->ID, '_batch_name', true );
+            // The same slug shares one paid record, so it counts as the same batch too.
+            if ( ! $this->is_same_batch_name( $name, $batch_name ) && sanitize_title( $name ) !== sanitize_title( $batch_name ) ) continue;
+            if ( ! empty( json_decode( (string) get_post_meta( $request->ID, '_cart_items', true ), true ) ) ) return true;
+        }
+        return false;
+    }
+
+    /**
+     * The deposit of a batch comes back once, and only what is owed (10.42.1). Called by both
+     * remove actions after a request was emptied: nothing while another request of the customer
+     * for the batch still holds fish, nothing without a paid record. The record is taken away
+     * first and only the call that removed it adds to the balance.
+     *
+     * @return bool True when the deposit went back to the wallet.
+     */
+    private function return_deposit_when_last_request_empties( $user_id, $batch_name ) {
+        if ( $this->has_live_request( $user_id, $batch_name ) ) {
+            return false;
+        }
+        $record = $this->take_deposit_record( $user_id, $batch_name );
+        if ( null === $record || ! empty( $record['found'] ) ) {
+            return false; // no record, or one the plugin wrote for a request that had none: nothing was taken
+        }
+        // The amount taken, whatever the setting is now. A record with amount 0 (marked paid by
+        // hand) gives back the amount set for the batch.
+        $amount = is_array( $record ) && isset( $record['amount'] ) ? (float) $record['amount'] : 0.0;
+        if ( $amount <= 0 ) {
+            $amount = $this->get_deposit_amount( $batch_name );
+        }
+        $added = $this->change_user_meta_row( $user_id, '_fishotel_deposit_balance', function ( $balance ) use ( $amount ) {
+            return (float) $balance + $amount;
+        } );
+        if ( ! $added ) {
+            $this->update_user_deposit_balance( $user_id, $amount );
+        }
+
+        $line = [ 'date' => current_time( 'mysql' ), 'amount' => $amount, 'reason' => 'Deposit returned: ' . $batch_name, 'admin_id' => 0 ];
+        $this->change_user_meta_row( $user_id, '_fishotel_wallet_history', function ( $history ) use ( $line ) {
+            $history   = is_array( $history ) ? $history : [];
+            $history[] = $line;
+            return $history;
+        } );
+        update_user_meta( $user_id, '_fishotel_wallet_last_updated', $line['date'] );
+        return true;
+    }
+
+    private function mark_deposit_paid( $user_id, $batch_name, $amount = 0, $order_id = 0, $manual = false, $found = false ) {
         $key = sanitize_title( $batch_name );
-        $paid[$key] = [
+        $record = [
             'amount'   => (float) $amount,
             'date'     => current_time( 'mysql' ),
             'order_id' => (int) $order_id,
             'manual'   => (bool) $manual,
             'notes'    => $manual ? 'Manually marked paid by admin' : ''
         ];
-        update_user_meta( $user_id, '_fishotel_paid_deposits', $paid );
+        if ( $found ) {
+            $record['found'] = true; // written because a request was found without a record: no deposit was taken for it
+        }
+        // Added to the records as they are now, so a record taken away meanwhile is not written back.
+        $this->change_user_meta_row( $user_id, '_fishotel_paid_deposits', function ( $paid ) use ( $key, $record, $found ) {
+            $paid = is_array( $paid ) ? $paid : [];
+            if ( $found && isset( $paid[ $key ] ) ) {
+                return null; // a real record was written in the meantime
+            }
+            $paid[ $key ] = $record;
+            return $paid;
+        } );
     }
 
     private function is_deposit_paid_for_batch( $user_id, $batch_name ) {
@@ -99,7 +219,7 @@ trait FisHotel_Helpers {
         ]);
 
         if ( ! empty( $existing ) ) {
-            $this->mark_deposit_paid( $user_id, $batch_name );
+            $this->mark_deposit_paid( $user_id, $batch_name, 0, 0, false, true );
             return true;
         }
         return false;

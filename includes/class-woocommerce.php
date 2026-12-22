@@ -23,10 +23,7 @@ trait FisHotel_WooCommerce {
         $batch_raw = sanitize_text_field( urldecode( $_GET['batch'] ?? '' ) );
         if ( ! $user_id || empty( $batch_raw ) ) wp_die( 'Invalid params' );
 
-        $paid = $this->get_paid_deposits( $user_id );
-        $key = sanitize_title( $batch_raw );
-        if ( isset( $paid[$key] ) ) unset( $paid[$key] );
-        update_user_meta( $user_id, '_fishotel_paid_deposits', $paid );
+        $this->take_deposit_record( $user_id, $batch_raw );
 
         wp_redirect( admin_url( 'admin.php?page=fishotel-batch-orders&updated=1' ) );
         exit;
@@ -38,10 +35,7 @@ trait FisHotel_WooCommerce {
         $batch_raw = sanitize_text_field( urldecode( $_GET['batch'] ?? '' ) );
         if ( ! $user_id || empty( $batch_raw ) ) wp_die( 'Invalid params' );
 
-        $paid = $this->get_paid_deposits( $user_id );
-        $key = sanitize_title( $batch_raw );
-        if ( isset( $paid[$key] ) ) unset( $paid[$key] );
-        update_user_meta( $user_id, '_fishotel_paid_deposits', $paid );
+        $this->take_deposit_record( $user_id, $batch_raw );
 
         $all_requests = get_posts([
             'post_type'   => 'fish_request',
