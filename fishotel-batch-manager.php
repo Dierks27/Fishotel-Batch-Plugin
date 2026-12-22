@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.42 - Day's paperwork: one invoice per combined box with the orders' real totals, none for an order with nothing to pack; printed copy lists gift cards with (check your e-mail). With 10.41: a fish order never ships the day it is placed, the daily limit counts boxes, pick list in tank order
- * Version:           10.42
+ * Description:       v10.42.1 - A group-order deposit comes back once, when the customer's last request for the batch is emptied; one wallet action at a time per customer; a batch is found whatever the letter case of its name; Last Call wishlists only while the window is open. With 10.42: pick list in tank order
+ * Version:           10.42.1
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
  */
@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'FISHOTEL_VERSION', '10.42' );
+define( 'FISHOTEL_VERSION', '10.42.1' );
 define( 'FISHOTEL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'FISHOTEL_PLUGIN_FILE', __FILE__ );
 
@@ -236,6 +236,7 @@ class FisHotel_Batch_Manager {
         add_action( 'woocommerce_payment_complete', [$this, 'credit_wallet_on_payment'] );
         add_action( 'woocommerce_order_status_completed', [$this, 'credit_wallet_on_payment'] );
         add_action( 'woocommerce_order_status_processing', [$this, 'credit_wallet_on_payment'] );
+        add_action( 'fishotel_credit_wallet_again', [$this, 'credit_wallet_on_payment'] ); // the wallet was in use when the order was paid
 
         add_action( 'woocommerce_account_menu_items', [$this, 'add_wallet_menu_item'] );
         add_action( 'woocommerce_account_wallet_endpoint', [$this, 'wallet_endpoint_content'] );

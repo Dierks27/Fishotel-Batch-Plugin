@@ -1720,9 +1720,13 @@ trait FisHotel_Shortcodes {
                             alert("No requests to submit.");
                             return;
                         }
+                        submitBtn.disabled = true; // one press, one request; on again when the answer is here
                         jQuery.ajax({
                             url: "<?php echo admin_url( 'admin-ajax.php' ); ?>",
                             type: "POST",
+                            complete: function() {
+                                submitBtn.disabled = false;
+                            },
                             data: {
                                 action: "fishotel_submit_requests",
                                 cart_items: JSON.stringify(cartItems),
@@ -1732,6 +1736,7 @@ trait FisHotel_Shortcodes {
                             },
                             success: function(response) {
                                 if (response.success) {
+                                    cartItems.length = 0; // saved: a press before the page has reloaded has nothing to send
                                     alert("Request saved and stock reserved!\n\n" + (response.data.message || ''));
                                     location.reload();
                                 } else if (response.data && response.data.needs_payment) {
