@@ -1660,12 +1660,10 @@ trait FisHotel_Admin {
         $amount = floatval( $_POST['amount'] );
         $reason = sanitize_text_field( $_POST['reason'] );
         if ( $user_id && $amount !== 0.0 ) {
-            $this->update_user_deposit_balance( $user_id, $amount );
-            $history = get_user_meta( $user_id, '_fishotel_wallet_history', true );
-            if ( ! is_array( $history ) ) $history = [];
-            $history[] = [ 'date' => current_time( 'mysql' ), 'amount' => $amount, 'reason' => $reason, 'admin_id' => get_current_user_id() ];
-            update_user_meta( $user_id, '_fishotel_wallet_history', $history );
-            update_user_meta( $user_id, '_fishotel_wallet_last_updated', current_time( 'mysql' ) );
+            $this->change_as_staff( $user_id, function () use ( $user_id, $amount, $reason ) {
+                $this->update_user_deposit_balance( $user_id, $amount );
+                $this->add_wallet_history_line( $user_id, [ 'amount' => $amount, 'reason' => $reason, 'admin_id' => get_current_user_id() ] );
+            } );
         }
         wp_redirect( admin_url( 'admin.php?page=fishotel-wallets' ) );
         exit;
@@ -1836,26 +1834,21 @@ trait FisHotel_Admin {
         $request = get_post( $request_id );
         if ( $request && $request->post_type === 'fish_request' ) {
             $customer_id = get_post_meta( $request_id, '_customer_id', true );
-            $batch_name = get_post_meta( $request_id, '_batch_name', true );
-            $items = get_post_meta( $request_id, '_cart_items', true );
-            if ( $items ) {
-                $items = json_decode( $items, true );
-                foreach ( $items as $item ) {
-                    $batch_id = intval( $item['batch_id'] );
-                    $qty = intval( $item['qty'] );
-                    if ( $batch_id ) {
-                        $current = (float) get_post_meta( $batch_id, '_stock', true );
-                        update_post_meta( $batch_id, '_stock', $current + $qty );
-                    }
+            $this->change_as_staff( $customer_id, function () use ( $request_id, $customer_id ) {
+                wp_cache_delete( $request_id, 'posts' );
+                if ( ! get_post( $request_id ) ) return; // gone meanwhile
+                $batch_name = $this->fresh_post_meta( $request_id, '_batch_name' );
+                foreach ( $this->fresh_request_items( $request_id ) as $item ) {
+                    $this->restore_stock( $item );
                 }
-            }
-            if ( $this->is_deposit_paid_for_batch( $customer_id, $batch_name ) ) {
-                update_post_meta( $request_id, '_cart_items', '[]' );
-                update_post_meta( $request_id, '_total', 0 );
-                update_post_meta( $request_id, '_status', 'paid-no-requests' );
-            } else {
-                wp_delete_post( $request_id, true );
-            }
+                if ( $this->is_deposit_paid_for_batch( $customer_id, $batch_name ) ) {
+                    update_post_meta( $request_id, '_cart_items', '[]' );
+                    update_post_meta( $request_id, '_total', 0 );
+                    update_post_meta( $request_id, '_status', 'paid-no-requests' );
+                } else {
+                    wp_delete_post( $request_id, true );
+                }
+            } );
         }
         wp_redirect( admin_url( 'admin.php?page=fishotel-batch-orders' ) );
         exit;
@@ -1865,21 +1858,14 @@ trait FisHotel_Admin {
         if ( ! current_user_can( 'manage_options' ) || ! wp_verify_nonce( $_GET['_wpnonce'], 'remove_single_fish' ) ) wp_die( 'Security check failed.' );
         $request_id = intval( $_GET['request_id'] );
         $fish_index = intval( $_GET['fish_index'] );
-        $items = get_post_meta( $request_id, '_cart_items', true );
-        if ( $items ) {
-            $items = json_decode( $items, true );
-            if ( isset( $items[$fish_index] ) ) {
-                $item = $items[$fish_index];
-                $batch_id = intval( $item['batch_id'] );
-                $qty = intval( $item['qty'] );
-                if ( $batch_id ) {
-                    $current = (float) get_post_meta( $batch_id, '_stock', true );
-                    update_post_meta( $batch_id, '_stock', $current + $qty );
-                }
+        $this->change_as_staff( get_post_meta( $request_id, '_customer_id', true ), function () use ( $request_id, $fish_index ) {
+            $items = $this->fresh_request_items( $request_id );
+            if ( isset( $items[ $fish_index ] ) ) {
+                $this->restore_stock( $items[ $fish_index ] );
                 array_splice( $items, $fish_index, 1 );
                 update_post_meta( $request_id, '_cart_items', wp_json_encode( $items ) );
             }
-        }
+        } );
         wp_redirect( wp_get_referer() ?: admin_url( 'admin.php?page=fishotel-batch-orders' ) );
         exit;
     }

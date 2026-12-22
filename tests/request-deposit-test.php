@@ -175,6 +175,10 @@ same( 'the other request still needs the deposit', [ 60.0, [ 'sample-lagoon-feb'
 remove_line( 800 );
 same( 'and gives it back when it is emptied', [ 100.0, [] ], [ balance(), records() ] );
 
+// The customer's lock keeps two requests apart (tests/customer-lock-test.php). From here to the
+// refusals the database gives that lock to everybody: what the compared writes do on their own.
+$GLOBALS['fh_lock']['hold'] = false;
+
 section( 'Two requests of the browser at the same moment' );
 fh_t_request_world();
 $r    = submit( LAGOON, [ 101 => 1 ] );
@@ -224,7 +228,7 @@ same( 'the return is added to the balance as it is then, not as it was read', [ 
 $GLOBALS['fh_um']['before_update'] = null;
 
 section( 'A new request while the last one is being emptied' );
-/** Run $work in another request just before the $nth fresh read of the paid records or the balance. */
+/** Run $work in another request just before the $nth fresh read of the paid records or the balance (a submit reads the records once before it writes). */
 function before_read( $nth, $key, callable $work ) {
     $GLOBALS['fh_um']['before_read'] = $hook = function ( $q ) use ( &$nth, $key, $work, &$hook ) {
         if ( $q[1][1] === $key && 0 === --$nth ) {
@@ -267,24 +271,24 @@ remove_line( $a );
 same( 'the new one emptied meanwhile: the deposit still comes back, once', [ 100.0, [], 1 ], [ balance(), records(), count( history() ) ] );
 
 fh_t_request_world();
-before_read( 1, '_fishotel_paid_deposits', function () { submit( LAGOON, [ 102 => 1 ] ); } );
+before_read( 2, '_fishotel_paid_deposits', function () { submit( LAGOON, [ 102 => 1 ] ); } );
 submit( LAGOON, [ 101 => 1 ] );
 same( 'two first requests at the same moment: one deposit, one record', [ 60.0, [ 'sample-lagoon-feb' ] ], [ balance(), records() ] );
 
 fh_t_request_world();
-before_read( 1, '_fishotel_paid_deposits', function () { ( new FH_T_Requests() )->run_private( 'mark_deposit_paid', 7, LAGOON, 0, 0, true ); } );
+before_read( 2, '_fishotel_paid_deposits', function () { ( new FH_T_Requests() )->run_private( 'mark_deposit_paid', 7, LAGOON, 0, 0, true ); } );
 submit( LAGOON, [ 101 => 1 ] );
 same( 'marked paid by hand at that moment: nothing is taken', [ 100.0, true ], [ balance(), get_user_meta( 7, '_fishotel_paid_deposits', true )['sample-lagoon-feb']['manual'] ] );
 
 fh_t_request_world();
-before_read( 1, '_fishotel_paid_deposits', function () { remove_line( max( array_keys( $GLOBALS['fh_posts'] ) ) ); } );
+before_read( 2, '_fishotel_paid_deposits', function () { remove_line( max( array_keys( $GLOBALS['fh_posts'] ) ) ); } );
 submit( LAGOON, [ 101 => 1 ] );
 same( 'emptied before its record was written: the deposit does not stay taken', [ 100.0, [] ], [ balance(), records() ] );
 
 section( 'The wallet balance is changed as it is in the database' );
 fh_t_request_world();
 $a = submit( LAGOON, [ 101 => 1 ] );
-before_read( 1, '_fishotel_paid_deposits', function () use ( $a ) { remove_line( $a ); } );
+before_read( 2, '_fishotel_paid_deposits', function () use ( $a ) { remove_line( $a ); } );
 submit( HARBOR, [ 201 => 1 ] );
 same( 'a deposit that comes back during a request for another batch is kept', [ 70.0, [ 'test-harbor-mar' ] ], [ balance(), records() ] );
 fh_t_request_world();
@@ -297,6 +301,7 @@ $GLOBALS['fh_um']['rows'] = [];
 same( 'a customer without a balance yet', 12.5, balance() );
 
 section( 'What the two actions refuse, as before' );
+$GLOBALS['fh_lock']['hold'] = true;
 fh_t_request_world();
 $r = submit( LAGOON, [ 101 => 1 ] );
 same( 'a wrong nonce', [ 'bad nonce', 'bad nonce' ], [ remove_line( $r, 0, 'x' )->data, remove_item( $r, 101, 'x' )->data ] );

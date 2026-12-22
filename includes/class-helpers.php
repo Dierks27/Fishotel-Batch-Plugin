@@ -62,8 +62,100 @@ trait FisHotel_Helpers {
         return (int) get_option( 'fishotel_deposit_product_id', 31985 );
     }
 
+    /** Shown when another action of the same customer is still running; nothing was changed. */
+    private static $customer_busy = 'Please try again in a moment.';
+
+    /** The customers whose lock this request holds: user id => true. */
+    private $customer_locks = [];
+
+    /**
+     * One customer, one money action at a time (10.42.1). Everything that reads a customer's
+     * wallet balance, paid-deposit records or requests and then changes them does it in $work,
+     * while this request holds the customer's lock: a named lock of the database, so it counts for
+     * every request on the site. $work reads what it decides on inside (get_paid_deposits(),
+     * get_user_deposit_balance() and fresh_post_meta() then read the database, not a cache) and
+     * RETURNS its answer; it never sends it or ends the request itself, so the lock is always given
+     * back here. Asked for again by the same request, $work just runs: the outermost call holds
+     * the lock and gives it back.
+     *
+     * @param callable $work Must not return null.
+     * @param int      $wait Seconds to wait for another request.
+     * @return mixed What $work returned; null when the lock was not obtained: $work did not run.
+     */
+    private function with_customer_lock( $user_id, callable $work, $wait = 5 ) {
+        global $wpdb;
+        $user_id = (int) $user_id;
+        if ( isset( $this->customer_locks[ $user_id ] ) ) {
+            return $work();
+        }
+        // The lock's name is known to the whole database server and at most 64 characters long.
+        $name = 'fishotel_' . md5( ( defined( 'DB_NAME' ) ? DB_NAME : '' ) . '|' . $wpdb->base_prefix ) . '_' . $user_id;
+        if ( 1 !== (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, %d )', $name, $wait ) ) ) {
+            return null;
+        }
+        $this->customer_locks[ $user_id ] = true;
+        try {
+            return $work();
+        } finally {
+            unset( $this->customer_locks[ $user_id ] );
+            $wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $name ) );
+        }
+    }
+
+    /** A change staff make to a customer's wallet, deposits or requests: under the customer's lock, or not at all. */
+    private function change_as_staff( $user_id, callable $change ) {
+        $done = $this->with_customer_lock( $user_id, function () use ( $change ) {
+            $change();
+            return true;
+        } );
+        if ( ! $done ) wp_die( esc_html( self::$customer_busy ) );
+    }
+
+    /** The row of one user-meta key as it is in the database now; null when there is none. */
+    private function fresh_user_meta_row( $user_id, $meta_key ) {
+        global $wpdb;
+        return $wpdb->get_row( $wpdb->prepare(
+            "SELECT umeta_id, meta_value FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = %s ORDER BY umeta_id ASC LIMIT 1",
+            $user_id, $meta_key
+        ) );
+    }
+
+    /** A user-meta value: from the database while this request holds the customer's lock, else as WordPress has it. */
+    private function customer_meta( $user_id, $meta_key ) {
+        if ( ! isset( $this->customer_locks[ (int) $user_id ] ) ) {
+            return get_user_meta( $user_id, $meta_key, true );
+        }
+        $row = $this->fresh_user_meta_row( $user_id, $meta_key );
+        return $row ? maybe_unserialize( $row->meta_value ) : '';
+    }
+
+    /** One post-meta value as it is in the database now ('' when there is none); WordPress's copy is dropped too. */
+    private function fresh_post_meta( $post_id, $meta_key ) {
+        global $wpdb;
+        wp_cache_delete( $post_id, 'post_meta' );
+        $value = $wpdb->get_var( $wpdb->prepare(
+            "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1",
+            $post_id, $meta_key
+        ) );
+        return null === $value ? '' : maybe_unserialize( $value );
+    }
+
+    /** The fish of a request as they are in the database now. */
+    private function fresh_request_items( $request_id ) {
+        $items = json_decode( (string) $this->fresh_post_meta( $request_id, '_cart_items' ), true );
+        return is_array( $items ) ? $items : [];
+    }
+
+    /** Put the fish of a request line back in stock. */
+    private function restore_stock( $item ) {
+        $batch_id = intval( $item['batch_id'] );
+        if ( $batch_id ) {
+            update_post_meta( $batch_id, '_stock', (float) $this->fresh_post_meta( $batch_id, '_stock' ) + intval( $item['qty'] ) );
+        }
+    }
+
     private function get_paid_deposits( $user_id ) {
-        $paid = get_user_meta( $user_id, '_fishotel_paid_deposits', true );
+        $paid = $this->customer_meta( $user_id, '_fishotel_paid_deposits' );
         return is_array( $paid ) ? $paid : [];
     }
 
@@ -71,27 +163,32 @@ trait FisHotel_Helpers {
      * Change one user-meta row by comparing it first (10.42.1). $change gets the value as it is
      * in the database now and answers the new one, or null to leave it. The write is one UPDATE
      * that only matches while the old value is still there, so of several requests at the same
-     * moment one wins; the others read again and decide again.
+     * moment one wins; the others read again and decide again. A row that is not there yet is
+     * added under the customer's lock: WordPress counts first and inserts after.
      *
      * @return bool True when this call wrote its value.
      */
     private function change_user_meta_row( $user_id, $meta_key, callable $change ) {
         global $wpdb;
-        $done = false;
+        $user_id = (int) $user_id;
+        $done    = false;
         for ( $try = 0; $try < 25 && ! $done; $try++ ) {
             if ( $try ) {
                 usleep( mt_rand( 1000, 8000 ) );
             }
-            $row = $wpdb->get_row( $wpdb->prepare(
-                "SELECT umeta_id, meta_value FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = %s ORDER BY umeta_id ASC LIMIT 1",
-                $user_id, $meta_key
-            ) );
+            $row = $this->fresh_user_meta_row( $user_id, $meta_key );
             $new = $change( $row ? maybe_unserialize( $row->meta_value ) : '' );
             if ( null === $new ) {
                 break;
             }
             if ( ! $row ) {
-                $done = (bool) add_user_meta( $user_id, $meta_key, wp_slash( $new ), true );
+                $done = $this->with_customer_lock( $user_id, function () use ( $user_id, $meta_key, $new ) {
+                    return (bool) add_user_meta( $user_id, $meta_key, wp_slash( $new ), true );
+                } );
+                if ( null === $done ) {
+                    $done = false;
+                    break;
+                }
                 continue;
             }
             $value = (string) maybe_serialize( $new );
@@ -131,11 +228,10 @@ trait FisHotel_Helpers {
             'cache_results' => false, // as it is in the database now, not as this request read it before
         ] );
         foreach ( $requests as $request ) {
-            wp_cache_delete( $request->ID, 'post_meta' );
-            $name = (string) get_post_meta( $request->ID, '_batch_name', true );
+            $name = (string) $this->fresh_post_meta( $request->ID, '_batch_name' );
             // The same slug shares one paid record, so it counts as the same batch too.
             if ( ! $this->is_same_batch_name( $name, $batch_name ) && sanitize_title( $name ) !== sanitize_title( $batch_name ) ) continue;
-            if ( ! empty( json_decode( (string) get_post_meta( $request->ID, '_cart_items', true ), true ) ) ) return true;
+            if ( $this->fresh_request_items( $request->ID ) ) return true;
         }
         return false;
     }
@@ -146,7 +242,8 @@ trait FisHotel_Helpers {
      * for the batch still holds fish, nothing without a paid record. The record is taken away
      * first and only the call that removed it adds to the balance. A request sent meanwhile was
      * told that the deposit is paid, so the requests are looked at once more: when there is one
-     * the record is put back for it.
+     * the record is put back for it. The remove actions hold the customer's lock, so a customer's
+     * own new request waits; the second look is for a request that did not (one staff made).
      *
      * @return bool True when the deposit went back to the wallet.
      */
@@ -177,14 +274,19 @@ trait FisHotel_Helpers {
         }
         $this->update_user_deposit_balance( $user_id, $amount );
 
-        $line = [ 'date' => current_time( 'mysql' ), 'amount' => $amount, 'reason' => 'Deposit returned: ' . $batch_name, 'admin_id' => 0 ];
+        $this->add_wallet_history_line( $user_id, [ 'amount' => $amount, 'reason' => 'Deposit returned: ' . $batch_name, 'admin_id' => 0 ] );
+        return true;
+    }
+
+    /** Add one line, dated now, to the customer's wallet history. */
+    private function add_wallet_history_line( $user_id, array $line ) {
+        $line = [ 'date' => current_time( 'mysql' ) ] + $line;
         $this->change_user_meta_row( $user_id, '_fishotel_wallet_history', function ( $history ) use ( $line ) {
             $history   = is_array( $history ) ? $history : [];
             $history[] = $line;
             return $history;
         } );
         update_user_meta( $user_id, '_fishotel_wallet_last_updated', $line['date'] );
-        return true;
     }
 
     /**
@@ -259,8 +361,23 @@ trait FisHotel_Helpers {
         $paid = $this->get_paid_deposits( $user_id );
         $key = sanitize_title( $batch_name );
         if ( isset( $paid[$key] ) ) return true;
+        if ( ! $this->has_covering_request( $user_id, $batch_name ) ) return false;
 
-        $existing = get_posts([
+        // Covered, but no deposit was taken for it: a record with amount 0 and no hand mark. Both are
+        // looked at once more under the customer's lock, so no record is written for a request that
+        // is being emptied. Not obtained: nothing is written; the request was there a moment ago.
+        $covered = $this->with_customer_lock( $user_id, function () use ( $user_id, $batch_name, $key ) {
+            if ( isset( $this->get_paid_deposits( $user_id )[ $key ] ) ) return true;
+            if ( ! $this->has_covering_request( $user_id, $batch_name ) ) return false;
+            $this->write_deposit_record( $user_id, $batch_name, $this->new_deposit_record(), false );
+            return true;
+        } );
+        return null === $covered || $covered;
+    }
+
+    /** Whether a request with fish of the customer covers this batch without a paid record. */
+    private function has_covering_request( $user_id, $batch_name ) {
+        return ! empty( get_posts([
             'post_type'   => 'fish_request',
             'meta_key'    => '_customer_id',
             'meta_value'  => $user_id,
@@ -268,19 +385,13 @@ trait FisHotel_Helpers {
                 ['key' => '_batch_name', 'value' => $batch_name],
                 ['key' => '_cart_items', 'value' => '[]', 'compare' => '!='],
             ],
-            'numberposts' => 1
-        ]);
-
-        if ( ! empty( $existing ) ) {
-            // Covered, but no deposit was taken for it: a record with amount 0 and no hand mark.
-            $this->write_deposit_record( $user_id, $batch_name, $this->new_deposit_record(), false );
-            return true;
-        }
-        return false;
+            'numberposts' => 1,
+            'cache_results' => false,
+        ]) );
     }
 
     private function get_user_deposit_balance( $user_id ) {
-        return (float) get_user_meta( $user_id, '_fishotel_deposit_balance', true );
+        return (float) $this->customer_meta( $user_id, '_fishotel_deposit_balance' );
     }
 
     /** Add to the wallet balance as it is in the database now, so two changes at the same moment both count. */

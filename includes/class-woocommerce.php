@@ -11,7 +11,9 @@ trait FisHotel_WooCommerce {
         $batch_raw = sanitize_text_field( urldecode( $_GET['batch'] ?? '' ) );
         if ( ! $user_id || empty( $batch_raw ) ) wp_die( 'Invalid params' );
 
-        $this->mark_deposit_paid( $user_id, $batch_raw, 0, 0, true );
+        $this->change_as_staff( $user_id, function () use ( $user_id, $batch_raw ) {
+            $this->mark_deposit_paid( $user_id, $batch_raw, 0, 0, true );
+        } );
 
         wp_redirect( admin_url( 'admin.php?page=fishotel-batch-orders&updated=1' ) );
         exit;
@@ -23,7 +25,9 @@ trait FisHotel_WooCommerce {
         $batch_raw = sanitize_text_field( urldecode( $_GET['batch'] ?? '' ) );
         if ( ! $user_id || empty( $batch_raw ) ) wp_die( 'Invalid params' );
 
-        $this->take_deposit_record( $user_id, $batch_raw );
+        $this->change_as_staff( $user_id, function () use ( $user_id, $batch_raw ) {
+            $this->take_deposit_record( $user_id, $batch_raw );
+        } );
 
         wp_redirect( admin_url( 'admin.php?page=fishotel-batch-orders&updated=1' ) );
         exit;
@@ -35,18 +39,21 @@ trait FisHotel_WooCommerce {
         $batch_raw = sanitize_text_field( urldecode( $_GET['batch'] ?? '' ) );
         if ( ! $user_id || empty( $batch_raw ) ) wp_die( 'Invalid params' );
 
-        $this->take_deposit_record( $user_id, $batch_raw );
+        $this->change_as_staff( $user_id, function () use ( $user_id, $batch_raw ) {
+            $this->take_deposit_record( $user_id, $batch_raw );
 
-        $all_requests = get_posts([
-            'post_type'   => 'fish_request',
-            'meta_key'    => '_customer_id',
-            'meta_value'  => $user_id,
-            'meta_query'  => [
-                ['key' => '_batch_name', 'value' => $batch_raw],
-            ],
-            'numberposts' => -1
-        ]);
-        foreach ( $all_requests as $r ) wp_delete_post( $r->ID, true );
+            $all_requests = get_posts([
+                'post_type'   => 'fish_request',
+                'meta_key'    => '_customer_id',
+                'meta_value'  => $user_id,
+                'meta_query'  => [
+                    ['key' => '_batch_name', 'value' => $batch_raw],
+                ],
+                'numberposts' => -1,
+                'cache_results' => false,
+            ]);
+            foreach ( $all_requests as $r ) wp_delete_post( $r->ID, true );
+        } );
 
         wp_redirect( admin_url( 'admin.php?page=fishotel-batch-orders&updated=1' ) );
         exit;
@@ -290,16 +297,22 @@ trait FisHotel_WooCommerce {
         foreach ( $order->get_items() as $item ) {
             if ( $item->get_product_id() === $deposit_product_id || stripos( $item->get_name(), 'Wallet Refill' ) !== false ) $amount += (float) $item->get_total();
         }
-        if ( $amount > 0 ) {
+        if ( $amount <= 0 ) return;
+        // WooCommerce announces one payment more than once, also in two requests at the same moment:
+        // the mark is read again under the customer's lock, so the order is credited once.
+        $done = $this->with_customer_lock( $user_id, function () use ( $order, $order_id, $user_id, $amount ) {
+            $order->read_meta_data( true ); // from the database, past every cache
+            if ( $order->get_meta( '_fishotel_wallet_credited' ) ) return true;
             FisHotel_Order_Meta::update( $order, '_fishotel_wallet_credited', 1 );
             $this->update_user_deposit_balance( $user_id, $amount );
             $batch_name = $order->get_meta( '_deposit_batch_name' ) ?: 'Unknown Batch';
             $this->mark_deposit_paid( $user_id, $batch_name, $amount, $order_id, false );
-            $history = get_user_meta( $user_id, '_fishotel_wallet_history', true );
-            if ( ! is_array( $history ) ) $history = [];
-            $history[] = [ 'date' => current_time( 'mysql' ), 'amount' => $amount, 'reason' => 'Wallet Refill via Order #' . $order_id, 'order_id' => $order_id, 'admin_id' => 0 ];
-            update_user_meta( $user_id, '_fishotel_wallet_history', $history );
-            update_user_meta( $user_id, '_fishotel_wallet_last_updated', current_time( 'mysql' ) );
+            $this->add_wallet_history_line( $user_id, [ 'amount' => $amount, 'reason' => 'Wallet Refill via Order #' . $order_id, 'order_id' => $order_id, 'admin_id' => 0 ] );
+            return true;
+        }, 20 );
+        if ( ! $done ) {
+            // Paid, but the wallet was in use all that time: this runs again in a minute.
+            wp_schedule_single_event( time() + 60, 'fishotel_credit_wallet_again', [ (int) $order_id ] );
         }
     }
 
@@ -409,7 +422,7 @@ trait FisHotel_WooCommerce {
                 });
             });
         });
-        function removeFish(requestId, fishIndex) {
+        function removeFish(requestId, fishIndex, batchId) {
             if (!confirm('Remove this fish and restore stock?')) return;
             jQuery.ajax({
                 url: "<?php echo admin_url( 'admin-ajax.php' ); ?>",
@@ -418,9 +431,13 @@ trait FisHotel_WooCommerce {
                     action: "fishotel_remove_from_order",
                     request_id: requestId,
                     fish_index: fishIndex,
+                    batch_id: batchId,
                     nonce: '<?php echo wp_create_nonce( 'fishotel_batch_ajax' ); ?>'
                 },
-                success: function() { openChangeOrderModal(requestId); }
+                success: function(r) {
+                    if (r && !r.success && r.data && r.data.message) alert(r.data.message);
+                    openChangeOrderModal(requestId);
+                }
             });
         }
         </script>

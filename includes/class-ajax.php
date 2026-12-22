@@ -41,19 +41,43 @@ trait FisHotel_Ajax {
         }
         if ( empty( $qty_by_batch ) ) wp_send_json_error( [ 'message' => 'No items.' ] );
 
+        // One action at a time for one customer: stock, deposit and balance are read, decided on and
+        // written while this request holds the customer's lock.
+        $this->send_customer_answer( $this->with_customer_lock( $user_id, function () use ( $user_id, $batch_name, $qty_by_batch, $deposit_amount ) {
+            return $this->save_customer_request( $user_id, $batch_name, $qty_by_batch, $deposit_amount );
+        } ) );
+    }
+
+    /** Send what was decided under the customer's lock: [ ok, data ], or null when the lock was not obtained. */
+    private function send_customer_answer( $answer ) {
+        if ( null === $answer ) {
+            wp_send_json_error( [ 'message' => self::$customer_busy ] );
+        }
+        if ( $answer[0] ) {
+            wp_send_json_success( $answer[1] );
+        }
+        wp_send_json_error( $answer[1] );
+    }
+
+    /**
+     * Save a request, reserve its stock and take its deposit. Runs under the customer's lock.
+     *
+     * @return array [ ok, the data of the JSON answer ]
+     */
+    private function save_customer_request( $user_id, $batch_name, array $qty_by_batch, $deposit_amount ) {
         $cart_items = [];
         $total      = 0.0;
         foreach ( $qty_by_batch as $batch_id => $qty ) {
             $bp = get_post( $batch_id );
             // Letter case and spaces make no difference, like the MySQL meta match the gate page uses to list fish.
             if ( ! $bp || $bp->post_type !== 'fish_batch' || ! $this->is_same_batch_name( get_post_meta( $batch_id, '_batch_name', true ), $batch_name ) ) {
-                wp_send_json_error( [ 'message' => 'One of the requested fish is not part of this batch. Please reload the page and try again.' ] );
+                return [ false, [ 'message' => 'One of the requested fish is not part of this batch. Please reload the page and try again.' ] ];
             }
             // Same display name the gate page renders (title with the " - size" suffix stripped).
             $fish_name = trim( preg_replace( '/\s+[\x{2013}\x{2014}-]\s+.+$/u', '', $bp->post_title ) );
-            $stock     = (float) get_post_meta( $batch_id, '_stock', true );
+            $stock     = (float) $this->fresh_post_meta( $batch_id, '_stock' );
             if ( $qty > $stock ) {
-                wp_send_json_error( [ 'message' => 'Only ' . intval( $stock ) . ' of "' . $fish_name . '" available (you requested ' . $qty . '). Please reload the page and try again.' ] );
+                return [ false, [ 'message' => 'Only ' . intval( $stock ) . ' of "' . $fish_name . '" available (you requested ' . $qty . '). Please reload the page and try again.' ] ];
             }
             $master_id = (int) get_post_meta( $batch_id, '_master_id', true );
             $price     = $master_id ? (float) get_post_meta( $master_id, '_selling_price', true ) : 0.0;
@@ -95,7 +119,8 @@ trait FisHotel_Ajax {
                 update_post_meta( $request_id, '_deposit_verified', 1 );
 
                 // The request is saved first and the deposit settled after it, so a removal at the
-                // same moment either sees this request or is seen here (10.42.1).
+                // same moment either sees this request or is seen here (10.42.1). Under the
+                // customer's lock none of their removals runs now; this order is the second line.
                 if ( ! $is_admin_test && $this->take_deposit_for_request( $user_id, $batch_name, $deposit_amount, $already_paid ) ) {
                     $already_paid = false;
                 }
@@ -105,22 +130,22 @@ trait FisHotel_Ajax {
                     $batch_id = intval( $item['batch_id'] );
                     $qty = intval( $item['qty'] );
                     if ( $batch_id ) {
-                        $current = (float) get_post_meta( $batch_id, '_stock', true );
+                        $current = (float) $this->fresh_post_meta( $batch_id, '_stock' );
                         update_post_meta( $batch_id, '_stock', max( 0, $current - $qty ) );
                     }
                 }
             }
 
-            wp_send_json_success( [
+            return [ true, [
                 'message' => 'Request saved and stock reserved.' . ( $already_paid ? ' (No additional deposit charged)' : '' )
-            ] );
+            ] ];
         } else {
             $needed = $deposit_amount - $current_balance;
-            wp_send_json_error( [
+            return [ false, [
                 'message' => 'Insufficient wallet balance. Please deposit $' . number_format( $needed, 2 ) . ' to reach the minimum.',
                 'needs_payment' => true,
                 'deposit_due' => $needed
-            ]);
+            ] ];
         }
     }
 
@@ -199,7 +224,7 @@ trait FisHotel_Ajax {
             $html .= '<td style="text-align:center;">' . $item['qty'] . '</td>';
             $html .= '<td style="text-align:right;">$' . number_format( $item['price'], 2 ) . '</td>';
             $html .= '<td style="text-align:right;">$' . number_format( $line_total, 2 ) . '</td>';
-            $html .= '<td style="text-align:right;"><button class="remove-fish-btn" onclick="removeFish(' . $request_id . ',' . $index . ')">Remove Fish</button></td>';
+            $html .= '<td style="text-align:right;"><button class="remove-fish-btn" onclick="removeFish(' . $request_id . ',' . $index . ',' . intval( $item['batch_id'] ) . ')">Remove Fish</button></td>';
             $html .= '</tr>';
         }
         $html .= '</tbody></table>';
@@ -218,80 +243,68 @@ trait FisHotel_Ajax {
         $request_id = intval( $_POST['request_id'] );
         $batch_id   = intval( $_POST['batch_id'] );
 
-        $request = get_post( $request_id );
-        if ( ! $request || (int) get_post_meta( $request_id, '_customer_id', true ) !== $user_id ) {
-            wp_send_json_error( [ 'message' => 'Invalid request.' ] );
-        }
-
-        $items     = json_decode( get_post_meta( $request_id, '_cart_items', true ), true ) ?: [];
-        $found_idx = -1;
-        foreach ( $items as $i => $it ) {
-            if ( intval( $it['batch_id'] ) === $batch_id ) { $found_idx = $i; break; }
-        }
-        if ( $found_idx === -1 ) {
-            wp_send_json_error( [ 'message' => 'Item not found.' ] );
-        }
-
-        $item = $items[$found_idx];
-        $qty  = intval( $item['qty'] );
-        if ( $batch_id ) {
-            $current = (float) get_post_meta( $batch_id, '_stock', true );
-            update_post_meta( $batch_id, '_stock', $current + $qty );
-        }
-        array_splice( $items, $found_idx, 1 );
-
-        $deposit_refunded = false;
-        if ( empty( $items ) ) {
-            $batch_name = get_post_meta( $request_id, '_batch_name', true );
-            wp_delete_post( $request_id, true );
-            $deposit_refunded = $this->return_deposit_when_last_request_empties( $user_id, $batch_name );
-        } else {
-            update_post_meta( $request_id, '_cart_items', wp_json_encode( $items ) );
-            $new_total = array_reduce( $items, fn( $carry, $it ) => $carry + ( $it['price'] * $it['qty'] ), 0 );
-            update_post_meta( $request_id, '_total', $new_total );
-        }
-
-        wp_send_json_success( [
-            'message'          => 'Fish removed and stock restored.' . ( $deposit_refunded ? ' Deposit refunded to wallet.' : '' ),
-            'deposit_refunded' => $deposit_refunded,
-        ] );
+        $this->send_customer_answer( $this->with_customer_lock( $user_id, function () use ( $user_id, $request_id, $batch_id ) {
+            if ( ! $this->is_request_of( $user_id, $request_id ) ) {
+                return [ false, [ 'message' => 'Invalid request.' ] ];
+            }
+            $items     = $this->fresh_request_items( $request_id );
+            $found_idx = -1;
+            foreach ( $items as $i => $it ) {
+                if ( intval( $it['batch_id'] ) === $batch_id ) { $found_idx = $i; break; }
+            }
+            if ( $found_idx === -1 ) {
+                return [ false, [ 'message' => 'Item not found.' ] ];
+            }
+            $batch_name = $this->fresh_post_meta( $request_id, '_batch_name' );
+            $left       = $this->take_fish_out( $request_id, $items, $found_idx );
+            if ( ! $left ) {
+                wp_delete_post( $request_id, true );
+            }
+            return $this->fish_removed_answer( ! $left && $this->return_deposit_when_last_request_empties( $user_id, $batch_name ) );
+        } ) );
     }
 
     public function ajax_remove_from_order() {
         check_ajax_referer( 'fishotel_batch_ajax', 'nonce' );
+        $user_id    = get_current_user_id();
         $request_id = intval( $_POST['request_id'] );
         $fish_index = intval( $_POST['fish_index'] );
+        // Which fish the button stood for: the same removal sent twice must not take the next line.
+        $batch_id   = isset( $_POST['batch_id'] ) ? intval( $_POST['batch_id'] ) : null;
 
-        $request = get_post( $request_id );
-        if ( ! $request || (int) get_post_meta( $request_id, '_customer_id', true ) !== get_current_user_id() ) {
-            wp_send_json_error( [ 'message' => 'Invalid request.' ] );
-        }
-
-        $items = json_decode( get_post_meta( $request_id, '_cart_items', true ), true ) ?: [];
-        $deposit_refunded = false;
-
-        if ( isset( $items[$fish_index] ) ) {
-            $item = $items[$fish_index];
-            $batch_id = intval( $item['batch_id'] );
-            $qty = intval( $item['qty'] );
-            if ( $batch_id ) {
-                $current = (float) get_post_meta( $batch_id, '_stock', true );
-                update_post_meta( $batch_id, '_stock', $current + $qty );
+        $this->send_customer_answer( $this->with_customer_lock( $user_id, function () use ( $user_id, $request_id, $fish_index, $batch_id ) {
+            if ( ! $this->is_request_of( $user_id, $request_id ) ) {
+                return [ false, [ 'message' => 'Invalid request.' ] ];
             }
-            array_splice( $items, $fish_index, 1 );
-            update_post_meta( $request_id, '_cart_items', wp_json_encode( $items ) );
-            $new_total = array_reduce( $items, fn( $carry, $item ) => $carry + ( $item['price'] * $item['qty'] ), 0 );
-            update_post_meta( $request_id, '_total', $new_total );
-
-            if ( empty( $items ) ) {
-                $deposit_refunded = $this->return_deposit_when_last_request_empties( get_current_user_id(), get_post_meta( $request_id, '_batch_name', true ) );
+            $items = $this->fresh_request_items( $request_id );
+            if ( ! isset( $items[ $fish_index ] ) || ( null !== $batch_id && intval( $items[ $fish_index ]['batch_id'] ) !== $batch_id ) ) {
+                return $this->fish_removed_answer( false );
             }
-        }
+            $left = $this->take_fish_out( $request_id, $items, $fish_index );
+            return $this->fish_removed_answer( ! $left && $this->return_deposit_when_last_request_empties( $user_id, $this->fresh_post_meta( $request_id, '_batch_name' ) ) );
+        } ) );
+    }
 
-        wp_send_json_success( [
+    /** Whether this is a request of the customer, as it is in the database now. */
+    private function is_request_of( $user_id, $request_id ) {
+        return get_post( $request_id ) && (int) $this->fresh_post_meta( $request_id, '_customer_id' ) === $user_id;
+    }
+
+    /** Take one line out of a request and put its fish back in stock; returns the lines that are left. */
+    private function take_fish_out( $request_id, array $items, $index ) {
+        $this->restore_stock( $items[ $index ] );
+        array_splice( $items, $index, 1 );
+        update_post_meta( $request_id, '_cart_items', wp_json_encode( $items ) );
+        $new_total = array_reduce( $items, fn( $carry, $it ) => $carry + ( $it['price'] * $it['qty'] ), 0 );
+        update_post_meta( $request_id, '_total', $new_total );
+        return $items;
+    }
+
+    private function fish_removed_answer( $deposit_refunded ) {
+        return [ true, [
             'message'          => 'Fish removed and stock restored.' . ( $deposit_refunded ? ' Deposit refunded to wallet.' : '' ),
             'deposit_refunded' => $deposit_refunded,
-        ] );
+        ] ];
     }
 
     public function ajax_save_arrival_field() {
@@ -1443,14 +1456,22 @@ trait FisHotel_Ajax {
         $refunds_issued     = 0;
         $missing_prices     = [];   // global list for the summary message
         $flagged_orders     = [];   // orders with missing prices → admin alert
+        $wallet_busy        = [];   // customers whose wallet could not be read
 
         foreach ( $customer_fish as $uid => $fish_list ) {
             $total_fish = array_sum( array_column( $fish_list, 'qty' ) );
 
             // Zero fish → refund deposit
             if ( $total_fish < 1 ) {
-                $this->update_user_deposit_balance( $uid, 25.00 );
-                $refunds_issued++;
+                $returned = $this->with_customer_lock( $uid, function () use ( $uid ) {
+                    $this->update_user_deposit_balance( $uid, 25.00 );
+                    return true;
+                }, 20 );
+                if ( $returned ) {
+                    $refunds_issued++;
+                } else {
+                    $wallet_busy[] = $this->customer_label( $uid );
+                }
                 continue;
             }
 
@@ -1498,14 +1519,19 @@ trait FisHotel_Ajax {
             $order_total = $subtotal + $shipping_cost;
 
             // Wallet credit as negative fee
-            $wallet_balance = $this->get_user_deposit_balance( $uid );
-            $wallet_credit  = min( $wallet_balance, $order_total );
+            // What is taken from the wallet is what the balance holds at that moment.
+            $wallet_credit = $this->with_customer_lock( $uid, function () use ( $uid, $order_total ) {
+                $credit = min( $this->get_user_deposit_balance( $uid ), $order_total );
+                if ( $credit > 0 ) {
+                    $this->update_user_deposit_balance( $uid, -$credit );
+                }
+                return $credit;
+            }, 20 );
             if ( $wallet_credit > 0 ) {
                 $fee = new WC_Order_Item_Fee();
                 $fee->set_name( 'Deposit Credit' );
                 $fee->set_total( -$wallet_credit );
                 $order->add_item( $fee );
-                $this->update_user_deposit_balance( $uid, -$wallet_credit );
                 $order_total -= $wallet_credit;
             }
 
@@ -1524,17 +1550,24 @@ trait FisHotel_Ajax {
                 $order->set_status( 'on-hold' );
                 $note = 'FISHOTEL ALERT: Order held — missing prices for: ' . implode( ', ', $order_missing_labels ) . '. Update product prices and recalculate, then take the order off hold.';
                 $order->add_order_note( $note, false, false );
-                $user       = get_userdata( $uid );
                 $flagged_orders[] = [
                     'order_id'   => $order->get_id(),
-                    'customer'   => $user ? $user->display_name . ' (' . $user->user_email . ')' : 'User #' . $uid,
+                    'customer'   => $this->customer_label( $uid ),
                     'missing'    => $order_missing_labels,
                 ];
+            } elseif ( null === $wallet_credit ) {
+                $order->set_status( 'on-hold' );
             } elseif ( $order_total <= 0 ) {
                 // Fully covered by deposit with correct prices: move to processing.
                 // WooCommerce blocks payment on $0 orders; complete happens at ship time.
                 $order->set_status( 'processing' );
                 $order->add_order_note( 'Order fully covered by deposit credit. Moved to processing — mark complete at ship time.', false, false );
+            }
+
+            if ( null === $wallet_credit ) {
+                // The wallet was not read, so nothing was taken: held, never sent out without its credit.
+                $order->add_order_note( 'FISHOTEL ALERT: Order held — the customer\'s wallet was in use, so no Deposit Credit was applied. Apply the wallet balance by hand, then take the order off hold.', false, false );
+                $wallet_busy[] = $this->customer_label( $uid );
             }
 
             $order->save();
@@ -1563,6 +1596,9 @@ trait FisHotel_Ajax {
         if ( ! empty( $missing_prices ) ) {
             $msg .= ' Warning: missing prices for: ' . implode( ', ', array_unique( $missing_prices ) ) . '.';
         }
+        if ( ! empty( $wallet_busy ) ) {
+            $msg .= ' Warning: the wallet was in use and was not changed for: ' . implode( ', ', $wallet_busy ) . '. Apply it by hand.';
+        }
 
         wp_send_json_success( [
             'message'        => $msg,
@@ -1570,6 +1606,11 @@ trait FisHotel_Ajax {
             'refunds_issued' => $refunds_issued,
             'missing_prices' => array_unique( $missing_prices ),
         ] );
+    }
+
+    private function customer_label( $user_id ) {
+        $user = get_userdata( $user_id );
+        return $user ? $user->display_name . ' (' . $user->user_email . ')' : 'User #' . $user_id;
     }
 
     /* ─────────────────────────────────────────────

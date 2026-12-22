@@ -4,7 +4,10 @@
  * the plugin's real Helpers and Ajax traits run on them. User meta is a table of
  * rows behind a per-request cache, as in WordPress, and so are post meta and post
  * queries: a stale read, a write that compares the old value and another request
- * in between (fh_t_other_request()) can all be played.
+ * in between (fh_t_other_request()) can all be played. The database's named lock is
+ * played too: another request (fh_t_meanwhile(), a PHP Fiber) that asks for a lock
+ * somebody holds stops there and goes on when it is given back, or is told that the
+ * wait is over. An action that answers while it still holds a lock is an error.
  * Not a test: it prints nothing when run on its own.
  *
  * Every name, amount and id is invented.
@@ -31,8 +34,61 @@ function check_ajax_referer( $action, $field ) {
 
 /* ── wp_usermeta: rows in the "database", and what this request has cached ── */
 $GLOBALS['fh_um'] = [ 'rows' => [], 'cache' => [], 'next' => 1, 'before_update' => null, 'before_read' => null, 'updates' => 0 ];
+/*
+ * Named locks: name => [ owner, times ]. 'hold' false: the database gives a lock to everybody, so
+ * only the writes that compare first keep two requests apart. 'wait' false: a wait is always over.
+ */
+$GLOBALS['fh_lock'] = [ 'held' => [], 'me' => 1, 'next' => 2, 'hold' => true, 'wait' => true, 'asked' => [], 'refused' => 0, 'waiting' => [] ];
+function fh_t_get_lock( $name, $seconds ) {
+    $l            = &$GLOBALS['fh_lock'];
+    $l['asked'][] = [ $l['me'], $name, $seconds ];
+    if ( ! $l['hold'] ) {
+        return '1';
+    }
+    while ( isset( $l['held'][ $name ] ) && $l['held'][ $name ][0] !== $l['me'] ) {
+        if ( ! $l['wait'] || ! Fiber::getCurrent() ) {
+            $l['refused']++;
+            return '0';
+        }
+        Fiber::suspend();
+    }
+    $l['held'][ $name ] = [ $l['me'], ( $l['held'][ $name ][1] ?? 0 ) + 1 ];
+    return '1';
+}
+function fh_t_release_lock( $name ) {
+    $l = &$GLOBALS['fh_lock'];
+    if ( ! $l['hold'] ) {
+        return '1';
+    }
+    if ( ! isset( $l['held'][ $name ] ) || $l['held'][ $name ][0] !== $l['me'] ) {
+        throw new Exception( 'gave back a lock it does not hold' );
+    }
+    if ( 0 === --$l['held'][ $name ][1] ) {
+        unset( $l['held'][ $name ] );
+    }
+    return '1';
+}
+/** The locks this request holds now. */
+function fh_t_my_locks() {
+    return array_filter( $GLOBALS['fh_lock']['held'], function ( $h ) { return $h[0] === $GLOBALS['fh_lock']['me']; } );
+}
 class FH_T_WPDB {
-    public $usermeta = 'wp_usermeta';
+    public $usermeta    = 'wp_usermeta';
+    public $postmeta    = 'wp_postmeta';
+    public $base_prefix = 'wp_';
+    public function get_var( $q ) {
+        if ( 'SELECT GET_LOCK( %s, %d )' === $q[0] ) {
+            return fh_t_get_lock( ...$q[1] );
+        }
+        if ( 'SELECT RELEASE_LOCK( %s )' === $q[0] ) {
+            return fh_t_release_lock( ...$q[1] );
+        }
+        if ( 'SELECT meta_value FROM wp_postmeta WHERE post_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1' !== $q[0] ) {
+            throw new Exception( 'unknown query: ' . $q[0] );
+        }
+        $value = $GLOBALS['fh_posts'][ (int) $q[1][0] ]['meta'][ $q[1][1] ] ?? null;
+        return null === $value ? null : (string) maybe_serialize( $value );
+    }
     public function prepare( $sql, ...$args ) { return [ $sql, $args ]; }
     public function get_row( $q ) {
         if ( 0 !== strpos( $q[0], 'SELECT umeta_id, meta_value FROM wp_usermeta WHERE user_id = %d AND meta_key = %s ORDER BY umeta_id' ) ) {
@@ -98,6 +154,12 @@ function add_user_meta( $user_id, $key, $value, $unique = false ) {
         if ( $unique && $row['user_id'] === (int) $user_id && $row['meta_key'] === $key ) {
             return false;
         }
+    }
+    // WordPress counts first and inserts after: another request fits in here.
+    $other = $GLOBALS['fh_um']['before_add'] ?? null;
+    if ( $other ) {
+        $GLOBALS['fh_um']['before_add'] = null;
+        $other( $key );
     }
     $id                             = $GLOBALS['fh_um']['next']++;
     $GLOBALS['fh_um']['rows'][ $id ] = [ 'umeta_id' => $id, 'user_id' => (int) $user_id, 'meta_key' => $key, 'meta_value' => (string) maybe_serialize( $value ) ];
@@ -237,12 +299,29 @@ function fh_t_ajax( $method, array $post ) {
     $_POST = $post;
     wp_cache_delete( get_current_user_id(), 'user_meta' ); // a new request starts with nothing cached
     $GLOBALS['fh_pc'] = [ 'meta' => [], 'queries' => [] ];
+    return fh_t_as_request( function () use ( $method ) {
+        try {
+            ( new FH_T_Requests() )->$method();
+        } catch ( FH_T_Json_Sent $sent ) {
+            return $sent;
+        }
+        throw new Exception( $method . ' sent no answer' );
+    }, $method );
+}
+/** Run $work as one request of its own; at its answer it must hold no lock any more. */
+function fh_t_as_request( callable $work, $name = 'the request' ) {
+    $before                   = $GLOBALS['fh_lock']['me'];
+    $GLOBALS['fh_lock']['me'] = $GLOBALS['fh_lock']['next']++;
     try {
-        ( new FH_T_Requests() )->$method();
-    } catch ( FH_T_Json_Sent $sent ) {
-        return $sent;
+        return $work();
+    } finally {
+        $left                     = fh_t_my_locks();
+        $GLOBALS['fh_lock']['me'] = $before;
+        if ( $left ) {
+            $GLOBALS['fh_lock']['held'] = array_diff_key( $GLOBALS['fh_lock']['held'], $left );
+            throw new Exception( $name . ' answered while it still holds a lock' );
+        }
     }
-    throw new Exception( $method . ' sent no answer' );
 }
 /** Let $work happen in another request, in the middle of this one: this one keeps what it had cached. */
 function fh_t_other_request( callable $work ) {
@@ -251,4 +330,36 @@ function fh_t_other_request( callable $work ) {
     $GLOBALS['fh_pc']          = [ 'meta' => [], 'queries' => [] ];
     $work();
     list( $_POST, $GLOBALS['fh_um']['cache'], $GLOBALS['fh_pc'] ) = $mine;
+}
+/**
+ * Start another request in the middle of this one. It runs until it is done, or until it has to
+ * wait for a lock; then this request goes on, and fh_t_let_others_finish() runs the rest of it.
+ *
+ * @return object ->answer is what $work returned; null while it waits.
+ */
+function fh_t_meanwhile( callable $work ) {
+    $other = (object) [ 'answer' => null, 'waited' => false, 'mine' => [ [], [], [ 'meta' => [], 'queries' => [] ], 0 ] ];
+    $other->fiber = new Fiber( function () use ( $work, $other ) { $other->answer = $work(); } );
+    fh_t_run_other( $other );
+    if ( ! $other->fiber->isTerminated() ) {
+        $other->waited                   = true;
+        $GLOBALS['fh_lock']['waiting'][] = $other;
+    }
+    return $other;
+}
+/** Give the word to another request, with its own posted fields, caches and name. */
+function fh_t_run_other( $other ) {
+    $here = [ $_POST, $GLOBALS['fh_um']['cache'], $GLOBALS['fh_pc'], $GLOBALS['fh_lock']['me'] ];
+    list( $_POST, $GLOBALS['fh_um']['cache'], $GLOBALS['fh_pc'], $GLOBALS['fh_lock']['me'] ) = $other->mine;
+    $other->fiber->isStarted() ? $other->fiber->resume() : $other->fiber->start();
+    $other->mine = [ $_POST, $GLOBALS['fh_um']['cache'], $GLOBALS['fh_pc'], $GLOBALS['fh_lock']['me'] ];
+    list( $_POST, $GLOBALS['fh_um']['cache'], $GLOBALS['fh_pc'], $GLOBALS['fh_lock']['me'] ) = $here;
+}
+function fh_t_let_others_finish() {
+    while ( $other = array_shift( $GLOBALS['fh_lock']['waiting'] ) ) {
+        fh_t_run_other( $other );
+        if ( ! $other->fiber->isTerminated() ) {
+            $GLOBALS['fh_lock']['waiting'][] = $other;
+        }
+    }
 }

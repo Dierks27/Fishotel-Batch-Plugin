@@ -40,7 +40,7 @@ foreach ( $files as $file ) {
     foreach ( file( $file ) as $n => $line ) {
         $code = preg_replace( '#^\s*(//|\*|/\*|\#).*$#', '', $line ); // a comment line
         $code = preg_replace( '#\s//.*$#', '', $code );               // a comment at the end of a line
-        $code = str_replace( [ 'fhf-btn-release' ], '', $code );        // a CSS class name, never shown
+        $code = str_replace( [ 'fhf-btn-release', "'SELECT RELEASE_LOCK( %s )'" ], '', $code ); // a CSS class name and a database function, never shown
         if ( preg_match( '/releas/i', $code ) ) {
             $found[] = substr( $file, strlen( $root ) + 1 ) . ':' . ( $n + 1 ) . ': ' . trim( $line );
         }

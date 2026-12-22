@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name:       FisHotel Batch Manager
- * Description:       v10.42.1 - A group-order deposit comes back once, when the customer's last request for the batch is emptied; a batch is found whatever the letter case of its name; Last Call wishlists only for a batch whose window is open. With 10.42: pick list in tank order, one invoice per combined box
+ * Description:       v10.42.1 - A group-order deposit comes back once, when the customer's last request for the batch is emptied; one wallet action at a time per customer; a batch is found whatever the letter case of its name; Last Call wishlists only while the window is open. With 10.42: pick list in tank order
  * Version:           10.42.1
  * Author:            Dierks & Claude
  * Text Domain:       fishotel-batch-manager
@@ -236,6 +236,7 @@ class FisHotel_Batch_Manager {
         add_action( 'woocommerce_payment_complete', [$this, 'credit_wallet_on_payment'] );
         add_action( 'woocommerce_order_status_completed', [$this, 'credit_wallet_on_payment'] );
         add_action( 'woocommerce_order_status_processing', [$this, 'credit_wallet_on_payment'] );
+        add_action( 'fishotel_credit_wallet_again', [$this, 'credit_wallet_on_payment'] ); // the wallet was in use when the order was paid
 
         add_action( 'woocommerce_account_menu_items', [$this, 'add_wallet_menu_item'] );
         add_action( 'woocommerce_account_wallet_endpoint', [$this, 'wallet_endpoint_content'] );
