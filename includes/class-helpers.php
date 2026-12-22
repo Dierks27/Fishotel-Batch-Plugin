@@ -123,13 +123,15 @@ trait FisHotel_Helpers {
     /** Whether the customer still has a request with fish in it for this batch. */
     private function has_live_request( $user_id, $batch_name ) {
         $requests = get_posts( [
-            'post_type'   => 'fish_request',
-            'post_status' => 'any',
-            'meta_key'    => '_customer_id',
-            'meta_value'  => $user_id,
-            'numberposts' => -1,
+            'post_type'     => 'fish_request',
+            'post_status'   => 'any',
+            'meta_key'      => '_customer_id',
+            'meta_value'    => $user_id,
+            'numberposts'   => -1,
+            'cache_results' => false, // as it is in the database now, not as this request read it before
         ] );
         foreach ( $requests as $request ) {
+            wp_cache_delete( $request->ID, 'post_meta' );
             $name = (string) get_post_meta( $request->ID, '_batch_name', true );
             // The same slug shares one paid record, so it counts as the same batch too.
             if ( ! $this->is_same_batch_name( $name, $batch_name ) && sanitize_title( $name ) !== sanitize_title( $batch_name ) ) continue;
@@ -142,30 +144,38 @@ trait FisHotel_Helpers {
      * The deposit of a batch comes back once, and only what is owed (10.42.1). Called by both
      * remove actions after a request was emptied: nothing while another request of the customer
      * for the batch still holds fish, nothing without a paid record. The record is taken away
-     * first and only the call that removed it adds to the balance.
+     * first and only the call that removed it adds to the balance. A request sent meanwhile was
+     * told that the deposit is paid, so the requests are looked at once more: when there is one
+     * the record is put back for it.
      *
      * @return bool True when the deposit went back to the wallet.
      */
     private function return_deposit_when_last_request_empties( $user_id, $batch_name ) {
-        if ( $this->has_live_request( $user_id, $batch_name ) ) {
-            return false;
+        $record = null;
+        for ( $try = 0; $try < 10 && null === $record; $try++ ) {
+            if ( $this->has_live_request( $user_id, $batch_name ) ) {
+                return false;
+            }
+            $record = $this->take_deposit_record( $user_id, $batch_name );
+            if ( null === $record ) {
+                return false; // nothing was taken, or it already went back
+            }
+            if ( $this->has_live_request( $user_id, $batch_name )
+                && $this->write_deposit_record( $user_id, $batch_name, $record, true ) ) {
+                $record = null; // put back; look again, that request may be emptied by now
+            }
+            // Not put back: the new request has a deposit of its own by now, so this one is owed.
         }
-        $record = $this->take_deposit_record( $user_id, $batch_name );
-        if ( null === $record || ! empty( $record['found'] ) ) {
-            return false; // no record, or one the plugin wrote for a request that had none: nothing was taken
+        if ( ! $this->is_deposit_record_owed( $record ) ) {
+            return false;
         }
         // The amount taken, whatever the setting is now. A record with amount 0 (marked paid by
         // hand) gives back the amount set for the batch.
-        $amount = is_array( $record ) && isset( $record['amount'] ) ? (float) $record['amount'] : 0.0;
+        $amount = (float) ( $record['amount'] ?? 0 );
         if ( $amount <= 0 ) {
             $amount = $this->get_deposit_amount( $batch_name );
         }
-        $added = $this->change_user_meta_row( $user_id, '_fishotel_deposit_balance', function ( $balance ) use ( $amount ) {
-            return (float) $balance + $amount;
-        } );
-        if ( ! $added ) {
-            $this->update_user_deposit_balance( $user_id, $amount );
-        }
+        $this->update_user_deposit_balance( $user_id, $amount );
 
         $line = [ 'date' => current_time( 'mysql' ), 'amount' => $amount, 'reason' => 'Deposit returned: ' . $batch_name, 'admin_id' => 0 ];
         $this->change_user_meta_row( $user_id, '_fishotel_wallet_history', function ( $history ) use ( $line ) {
@@ -177,24 +187,67 @@ trait FisHotel_Helpers {
         return true;
     }
 
-    private function mark_deposit_paid( $user_id, $batch_name, $amount = 0, $order_id = 0, $manual = false, $found = false ) {
+    /**
+     * Whether a paid record stands for a deposit: an amount was taken, or staff marked it paid by
+     * hand. A record with amount 0 and no hand mark is one the plugin wrote by itself for a
+     * request that had none: no deposit was taken for it.
+     */
+    private function is_deposit_record_owed( $record ) {
+        return is_array( $record ) && ( (float) ( $record['amount'] ?? 0 ) > 0 || ! empty( $record['manual'] ) );
+    }
+
+    /**
+     * Write the paid record of a batch, unless there is one already (with $replace_empty: unless
+     * there is one that stands for a deposit). Of several calls at the same moment one writes.
+     *
+     * @return bool True when this call wrote the record.
+     */
+    private function write_deposit_record( $user_id, $batch_name, $record, $replace_empty ) {
         $key = sanitize_title( $batch_name );
-        $record = [
+        // Added to the records as they are now, so a record taken away meanwhile is not written back.
+        return $this->change_user_meta_row( $user_id, '_fishotel_paid_deposits', function ( $paid ) use ( $key, $record, $replace_empty ) {
+            $paid = is_array( $paid ) ? $paid : [];
+            if ( isset( $paid[ $key ] ) && ( ! $replace_empty || $this->is_deposit_record_owed( $paid[ $key ] ) ) ) {
+                return null;
+            }
+            $paid[ $key ] = $record;
+            return $paid;
+        } );
+    }
+
+    /**
+     * Take the deposit of a batch for a request that was just saved: the record first, and only
+     * the call that wrote it takes the amount, so a batch has one deposit. $covered says that the
+     * customer already had a record when the request came in; then the deposit is taken only when
+     * that record went away meanwhile.
+     *
+     * @return bool True when the amount was taken from the wallet.
+     */
+    private function take_deposit_for_request( $user_id, $batch_name, $amount, $covered ) {
+        if ( ! $this->write_deposit_record( $user_id, $batch_name, $this->new_deposit_record( $amount ), ! $covered ) ) {
+            return false;
+        }
+        $this->update_user_deposit_balance( $user_id, -$amount );
+        // Goes back at once when the request was emptied before its record was written.
+        $this->return_deposit_when_last_request_empties( $user_id, $batch_name );
+        return true;
+    }
+
+    private function new_deposit_record( $amount = 0, $order_id = 0, $manual = false ) {
+        return [
             'amount'   => (float) $amount,
             'date'     => current_time( 'mysql' ),
             'order_id' => (int) $order_id,
             'manual'   => (bool) $manual,
             'notes'    => $manual ? 'Manually marked paid by admin' : ''
         ];
-        if ( $found ) {
-            $record['found'] = true; // written because a request was found without a record: no deposit was taken for it
-        }
-        // Added to the records as they are now, so a record taken away meanwhile is not written back.
-        $this->change_user_meta_row( $user_id, '_fishotel_paid_deposits', function ( $paid ) use ( $key, $record, $found ) {
-            $paid = is_array( $paid ) ? $paid : [];
-            if ( $found && isset( $paid[ $key ] ) ) {
-                return null; // a real record was written in the meantime
-            }
+    }
+
+    private function mark_deposit_paid( $user_id, $batch_name, $amount = 0, $order_id = 0, $manual = false ) {
+        $key    = sanitize_title( $batch_name );
+        $record = $this->new_deposit_record( $amount, $order_id, $manual );
+        $this->change_user_meta_row( $user_id, '_fishotel_paid_deposits', function ( $paid ) use ( $key, $record ) {
+            $paid         = is_array( $paid ) ? $paid : [];
             $paid[ $key ] = $record;
             return $paid;
         } );
@@ -219,7 +272,8 @@ trait FisHotel_Helpers {
         ]);
 
         if ( ! empty( $existing ) ) {
-            $this->mark_deposit_paid( $user_id, $batch_name, 0, 0, false, true );
+            // Covered, but no deposit was taken for it: a record with amount 0 and no hand mark.
+            $this->write_deposit_record( $user_id, $batch_name, $this->new_deposit_record(), false );
             return true;
         }
         return false;
@@ -229,9 +283,14 @@ trait FisHotel_Helpers {
         return (float) get_user_meta( $user_id, '_fishotel_deposit_balance', true );
     }
 
+    /** Add to the wallet balance as it is in the database now, so two changes at the same moment both count. */
     private function update_user_deposit_balance( $user_id, $amount ) {
-        $current = $this->get_user_deposit_balance( $user_id );
-        update_user_meta( $user_id, '_fishotel_deposit_balance', $current + $amount );
+        $written = $this->change_user_meta_row( $user_id, '_fishotel_deposit_balance', function ( $balance ) use ( $amount ) {
+            return (float) $balance + $amount;
+        } );
+        if ( ! $written ) {
+            update_user_meta( $user_id, '_fishotel_deposit_balance', $this->get_user_deposit_balance( $user_id ) + $amount );
+        }
     }
 
     /**

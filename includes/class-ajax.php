@@ -94,9 +94,10 @@ trait FisHotel_Ajax {
                 update_post_meta( $request_id, '_status', 'provisional' );
                 update_post_meta( $request_id, '_deposit_verified', 1 );
 
-                if ( ! $already_paid && ! $is_admin_test ) {
-                    $this->update_user_deposit_balance( $user_id, -$deposit_amount );
-                    $this->mark_deposit_paid( $user_id, $batch_name, $deposit_amount, 0, false );
+                // The request is saved first and the deposit settled after it, so a removal at the
+                // same moment either sees this request or is seen here (10.42.1).
+                if ( ! $is_admin_test && $this->take_deposit_for_request( $user_id, $batch_name, $deposit_amount, $already_paid ) ) {
+                    $already_paid = false;
                 }
                 update_post_meta( $request_id, '_deposit_paid', 1 );
 
