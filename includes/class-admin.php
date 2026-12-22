@@ -1702,7 +1702,8 @@ trait FisHotel_Admin {
                 $seen[$key] = true;
                 $cart_items = get_post_meta( $req->ID, '_cart_items', true );
                 $is_ghost = ( $cart_items === '[]' || empty( $cart_items ) );
-                $display_rows[] = [ 'type' => $is_ghost ? 'ghost' : 'request', 'post' => $req, 'user_id' => $customer_id, 'batch_name' => $batch_name, 'total' => get_post_meta( $req->ID, '_total', true ) ];
+                $customer = $customer_id ? get_userdata( $customer_id ) : false;
+                $display_rows[] = [ 'type' => $is_ghost ? 'ghost' : 'request', 'post' => $req, 'user_id' => $customer_id, 'user_name' => $custom_name ?: ( $customer ? $customer->display_name : 'Guest' ), 'hf_username' => get_post_meta( $req->ID, '_hf_username', true ) ?: ( $customer ? get_user_meta( $customer_id, '_fishotel_humble_username', true ) : '' ) ?: 'Not set', 'batch_name' => $batch_name, 'total' => get_post_meta( $req->ID, '_total', true ) ];
             }
         }
 
