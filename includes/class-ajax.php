@@ -10,7 +10,6 @@ trait FisHotel_Ajax {
         $posted_items = json_decode( wp_unslash( $_POST['cart_items'] ?? '' ), true );
         // Decode entities first: gate pages rendered before the JSON-literal fix (or served from an HTML cache) still post "Cebu &amp; Bali" for "Cebu & Bali".
         $batch_name   = sanitize_text_field( html_entity_decode( (string) ( $_POST['batch_name'] ?? '' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
-        $deposit_amount = $this->get_deposit_amount( $batch_name );
 
         if ( empty( $posted_items ) || ! is_array( $posted_items ) ) wp_send_json_error( [ 'message' => 'No items.' ] );
 
@@ -23,11 +22,13 @@ trait FisHotel_Ajax {
         // a batch_id from another or closed batch reserved fish there, and the posted price/name
         // flowed into the boarding pass, Order Summary and supplier Excel. Only batch_id and qty
         // are taken from the client now; everything else comes from the posts.
-        $statuses = get_option( 'fishotel_batch_statuses', [] );
-        $status   = isset( $statuses[ $batch_name ] ) ? $statuses[ $batch_name ] : 'open_ordering'; // same default as the gate page
-        if ( $status !== 'open_ordering' ) {
+        // The batch comes from the saved list, whatever the letter case of the posted name, and its
+        // saved spelling is used from here on (10.42.1).
+        $batch_name = $this->find_saved_batch( $batch_name );
+        if ( null === $batch_name || 'open_ordering' !== $this->saved_batch_stage( $batch_name ) ) {
             wp_send_json_error( [ 'message' => 'This batch is no longer open for requests.' ] );
         }
+        $deposit_amount = $this->get_deposit_amount( $batch_name );
 
         $qty_by_batch = [];
         foreach ( $posted_items as $raw ) {
@@ -44,9 +45,8 @@ trait FisHotel_Ajax {
         $total      = 0.0;
         foreach ( $qty_by_batch as $batch_id => $qty ) {
             $bp = get_post( $batch_id );
-            // Case/whitespace-insensitive like the MySQL meta match the gate page uses to list fish.
-            $bp_batch = trim( (string) get_post_meta( $batch_id, '_batch_name', true ) );
-            if ( ! $bp || $bp->post_type !== 'fish_batch' || $bp_batch === '' || strcasecmp( $bp_batch, trim( $batch_name ) ) !== 0 ) {
+            // Letter case and spaces make no difference, like the MySQL meta match the gate page uses to list fish.
+            if ( ! $bp || $bp->post_type !== 'fish_batch' || ! $this->is_same_batch_name( get_post_meta( $batch_id, '_batch_name', true ), $batch_name ) ) {
                 wp_send_json_error( [ 'message' => 'One of the requested fish is not part of this batch. Please reload the page and try again.' ] );
             }
             // Same display name the gate page renders (title with the " - size" suffix stripped).
@@ -937,6 +937,9 @@ trait FisHotel_Ajax {
 
         if ( ! $user->ID ) wp_send_json_error( 'not_logged_in' );
 
+        $batch_name = $this->find_saved_batch( $batch_name ); // the next customer's e-mail names the saved batch
+        if ( null === $batch_name ) wp_send_json_error( 'no_queue' );
+
         $option_key = 'fishotel_verification_queue_' . sanitize_title( $batch_name );
         $queue      = get_option( $option_key, [] );
 
@@ -1110,9 +1113,15 @@ trait FisHotel_Ajax {
             wp_send_json_error( [ 'message' => 'No batch specified.' ] );
         }
 
+        // Same rules as render_last_call_page(): a saved batch in the Draft Pool stage, before its
+        // deadline and before the draft has run (10.42.1).
+        $batch_name = $this->find_saved_batch( $batch_name );
+        if ( null === $batch_name || 'draft' !== $this->saved_batch_stage( $batch_name ) ) {
+            wp_send_json_error( [ 'message' => 'This batch is not taking wishlists.' ] );
+        }
         $slug     = sanitize_title( $batch_name );
         $deadline = intval( get_option( 'fishotel_lastcall_deadline_' . $slug, 0 ) );
-        if ( $deadline && time() > $deadline ) {
+        if ( $deadline <= time() || ! empty( get_option( 'fishotel_lastcall_results_' . $slug, [] ) ) ) {
             wp_send_json_error( [ 'message' => 'The wishlist window has closed.' ] );
         }
 
@@ -1121,19 +1130,29 @@ trait FisHotel_Ajax {
             wp_send_json_error( [ 'message' => 'Invalid wishlist data.' ] );
         }
 
-        // Sanitize
+        // The page offers each fish of the pool once, so a list holds pool fish only, each one
+        // time, and is never longer than the pool.
+        $in_pool = [];
+        foreach ( (array) get_option( 'fishotel_lastcall_pool_' . $slug, [] ) as $item ) {
+            $in_pool[ intval( $item['fish_id'] ?? 0 ) ] = true;
+        }
+        unset( $in_pool[0] );
+
         $wishlist = [];
         foreach ( $raw as $entry ) {
-            $fish_id = intval( $entry['fish_id'] ?? 0 );
-            if ( ! $fish_id ) continue;
-            $wishlist[] = [
+            $fish_id = is_array( $entry ) ? intval( $entry['fish_id'] ?? 0 ) : 0;
+            if ( ! isset( $in_pool[ $fish_id ] ) || isset( $wishlist[ $fish_id ] ) ) continue;
+            $parent_id            = intval( $entry['is_alternative_to'] ?? 0 );
+            $wishlist[ $fish_id ] = [
                 'fish_id'           => $fish_id,
                 'rank'              => intval( $entry['rank'] ?? 0 ),
-                'is_alternative_to' => ! empty( $entry['is_alternative_to'] ) ? intval( $entry['is_alternative_to'] ) : null,
+                'is_alternative_to' => isset( $in_pool[ $parent_id ] ) ? $parent_id : null,
             ];
+            if ( count( $wishlist ) >= count( $in_pool ) ) break;
         }
 
-        update_option( 'fishotel_lastcall_wishlist_' . $slug . '_' . $uid, $wishlist );
+        // Read only for this batch's page and draft, so not loaded with every page of the shop.
+        update_option( 'fishotel_lastcall_wishlist_' . $slug . '_' . $uid, array_values( $wishlist ), false );
         wp_send_json_success( [ 'message' => 'Wishlist saved.' ] );
     }
 
@@ -1303,8 +1322,11 @@ trait FisHotel_Ajax {
             wp_send_json_error( [ 'message' => 'Not logged in.' ] );
         }
 
-        $batch_name = sanitize_text_field( $_POST['batch_name'] ?? '' );
-        $slug       = sanitize_title( $batch_name );
+        $batch_name = $this->find_saved_batch( sanitize_text_field( $_POST['batch_name'] ?? '' ) );
+        if ( null === $batch_name ) {
+            wp_send_json_error( [ 'message' => 'No batch specified.' ] );
+        }
+        $slug = sanitize_title( $batch_name );
 
         update_user_meta( $uid, 'fishotel_lastcall_seen_reveal_' . $slug, 1 );
         wp_send_json_success();

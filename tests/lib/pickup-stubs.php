@@ -100,6 +100,7 @@ function get_option( $name, $default = false ) {
     return apply_filters( 'option_' . $name, $o[ $name ], $name );
 }
 function update_option( $name, $value, $autoload = null ) {
+    $GLOBALS['fh_t']['autoload'][ $name ] = $autoload; // what the caller asked for (null = nothing)
     $old = get_option( $name );
     if ( $value === $old ) {
         return false;

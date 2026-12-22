@@ -5,6 +5,49 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 trait FisHotel_Helpers {
 
+    /**
+     * How a batch name is compared (10.42.1): letter case, extra spaces, the
+     * backslashes WordPress adds to posted text and "&amp;" for "&" make no difference.
+     */
+    private function batch_name_key( $name ) {
+        $name = html_entity_decode( str_replace( '\\', '', (string) $name ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+        $name = trim( preg_replace( '/\s+/', ' ', $name ) );
+        return function_exists( 'mb_strtolower' ) ? mb_strtolower( $name, 'UTF-8' ) : strtolower( $name );
+    }
+
+    private function is_same_batch_name( $a, $b ) {
+        $key = $this->batch_name_key( $a );
+        return '' !== $key && $key === $this->batch_name_key( $b );
+    }
+
+    /** The saved spelling of a batch, found whatever the letter case of $name; null when it is not in the list. */
+    private function find_saved_batch( $name ) {
+        $batches = array_filter( array_map( 'trim', explode( "\n", (string) get_option( 'fishotel_batches', '' ) ) ) );
+        if ( in_array( $name, $batches, true ) ) {
+            return $name;
+        }
+        foreach ( $batches as $batch ) {
+            if ( $this->is_same_batch_name( $batch, $name ) ) {
+                return $batch;
+            }
+        }
+        return null;
+    }
+
+    /** The stage of a saved batch; open for ordering until one is set, as on the gate page. */
+    private function saved_batch_stage( $batch ) {
+        $statuses = (array) get_option( 'fishotel_batch_statuses', [] );
+        if ( isset( $statuses[ $batch ] ) ) {
+            return $statuses[ $batch ];
+        }
+        foreach ( $statuses as $name => $stage ) {
+            if ( $this->is_same_batch_name( $name, $batch ) ) {
+                return $stage;
+            }
+        }
+        return 'open_ordering';
+    }
+
     private function get_deposit_amount( $batch_name = '' ) {
         $amounts = get_option( 'fishotel_batch_deposit_amounts', [] );
         if ( ! empty( $batch_name ) ) {
